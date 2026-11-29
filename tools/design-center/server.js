@@ -21,7 +21,11 @@ const os = require('os');
 const http = require('http');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { ClusterService, TARGETS } = require('./cluster-service');
+if (typeof WebSocket === 'undefined') {
+    console.error('design-center: needs Node 22 or newer (it talks to the emulators with Node\'s own WebSocket); this is Node ' + process.version);
+    process.exit(1);
+}
+const { ClusterService, TARGETS, own } = require('./cluster-service');
 const { accept } = require('./ws');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -30,6 +34,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i < 0 ? d : args[i + 1]; };
 const PORT = Number(opt('--port', 8090));
 const CENTRE = opt('--app', 'woodr_launch'), HUD = opt('--hud', 'woodr_hud');
+const NO_APPS = args.indexOf('--no-apps') >= 0;           /* the page and the stand-in only (tests, or apps run by hand) */
 const SHM = path.join(ROOT, 'preview', 'design-center', 'shm');
 const PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\woody-dc-' + process.pid : path.join(os.tmpdir(), 'woody-dc-' + process.pid + '.sock');
 const HUD_WINDOW = { x: 120, y: 100, w: 570, h: 278 }, PANEL_BOTTOM = 646, GATE_MS = 700;
@@ -70,9 +75,10 @@ function launch(a) {
         NODE_OPTIONS: ((process.env.NODE_OPTIONS || '') + ' --require ' + JSON.stringify(path.join(__dirname, 'shim.js'))).trim(),
     });
     a.proc = spawn(process.execPath, [path.join(ROOT, 'kit', 'tools', 'emu.js'), a.id, '--port', String(a.port)], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    const out = (d) => String(d).split('\n').filter((x) => x.trim()).forEach((x) => console.log('  [' + a.id + '] ' + x));
+    a.tail = '';                                           /* its last output: why it stopped, for the page */
+    const out = (d) => { a.tail = (a.tail + d).slice(-2000); String(d).split('\n').filter((x) => x.trim()).forEach((x) => console.log('  [' + a.id + '] ' + x)); };
     a.proc.stdout.on('data', out); a.proc.stderr.on('data', out);
-    a.proc.on('exit', (code) => { a.status = 'exited'; a.text = 'its emulator stopped (' + code + ')'; toPages(appsMsg()); });
+    a.proc.on('exit', (code) => { a.status = 'exited'; a.text = 'its emulator stopped (' + code + '):\n' + a.tail; toPages(appsMsg()); });
     connectEmu(a);
 }
 /** the server talks to each emulator as a page does: its status, and signals and the wheel to it */
@@ -114,9 +120,10 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const HOSTS = ['127.0.0.1:' + PORT, 'localhost:' + PORT];
 const server = http.createServer((req, res) => {
     if (HOSTS.indexOf(String(req.headers.host)) < 0) { res.writeHead(403); res.end(); return; }
-    const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html';
+    let rel;
+    try { rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html'; } catch (e) { res.writeHead(400); res.end(); return; }
     const file = path.resolve(WEB, rel);
-    if (file.indexOf(WEB) !== 0) { res.writeHead(403); res.end(); return; }
+    if (file !== WEB && file.indexOf(WEB + path.sep) !== 0) { res.writeHead(403); res.end(); return; }
     fs.readFile(file, (e, b) => {
         if (e) { res.writeHead(404); res.end(); return; }
         res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
@@ -124,7 +131,9 @@ const server = http.createServer((req, res) => {
     });
 });
 server.on('upgrade', (req, sock, head) => {
-    if (HOSTS.indexOf(String(req.headers.host)) < 0 || req.url !== '/dc') { sock.destroy(); return; }
+    /* this computer's page only: another site open in the browser could otherwise drive the apps and read their pixels */
+    const origin = req.headers.origin;
+    if (HOSTS.indexOf(String(req.headers.host)) < 0 || req.url !== '/dc' || (origin && HOSTS.map((h) => 'http://' + h).indexOf(origin) < 0)) { sock.destroy(); return; }
     const ws = accept(req, sock, head);
     if (!ws) return;
     pages.add(ws);
@@ -133,7 +142,7 @@ server.on('upgrade', (req, sock, head) => {
         try {
             if (m.t === 'sig') toApps({ t: 'sig', mode: m.mode === 'manual' ? 'manual' : 'demo', v: m.v || {} });
             else if (m.t === 'wheel' && WHEEL_DO[m.b]) WHEEL_DO[m.b]();
-            else if (m.t === 'stock' && TARGETS[m.target]) svc.setStock(m.target, !!m.on);
+            else if (m.t === 'stock' && own(TARGETS, m.target)) svc.setStock(m.target, !!m.on);
         } catch (e) { log('page message: ' + e.message); }
     });
     /* the whole picture first: who is running, every layer and its pixels as the display has them */
@@ -144,6 +153,8 @@ server.on('upgrade', (req, sock, head) => {
 });
 
 function stopAll() { apps.forEach((a) => { try { if (process.platform === 'win32' && a.proc) execFileSync('taskkill', ['/pid', String(a.proc.pid), '/t', '/f'], { stdio: 'ignore' }); else if (a.proc) a.proc.kill(); } catch (e) { /* gone */ } }); }
+server.on('clientError', (e, sock) => { try { sock.destroy(); } catch (x) { /* gone */ } });
+process.on('uncaughtException', (e) => log('error (kept running): ' + (e && e.stack || e)));
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(0));
 process.on('SIGTERM', () => process.exit(0));
@@ -152,6 +163,7 @@ fs.mkdirSync(SHM, { recursive: true });
 svc.listen().then(() => {
     server.listen(PORT, '127.0.0.1', () => {
         log('http://127.0.0.1:' + PORT + '  (centre screen: ' + CENTRE + ', HUD: ' + HUD + ')');
-        apps.forEach(launch);
+        log('cluster renderer stand-in: ' + PIPE + '   (test cards: node tools/design-center/testcard.js ' + PIPE + ')');
+        if (!NO_APPS) apps.forEach(launch);
     });
 }).catch((e) => { log('cannot start: ' + e.message); process.exit(1); });

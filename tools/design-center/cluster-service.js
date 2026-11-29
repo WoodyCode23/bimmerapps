@@ -30,6 +30,7 @@ const DEFAULTS = { class: 'content', z: 0, visible: 1, opacity: 1, rotate: 0, sx
 const LOOP_MS = 20;
 const BURST = 1.5;           /* a layer's write tokens: fps a second, at most this many saved (absorbs timing jitter, keeps the rate) */
 const NOT_YET = 'not in the Design Center yet';
+const own = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);   /* not '__proto__' and the like */
 
 class ClusterService extends EventEmitter {
     /** o: { path, targets (name -> [w, h]), budgetKBs (KB a second for every client together; 0: no limit) } */
@@ -77,6 +78,7 @@ class ClusterService extends EventEmitter {
 
     /** the stock HMI takes the target (its pop-ups on the HUD) or gives it back: layers that yield wait */
     setStock(target, held) {
+        if (!own(this.targets, target)) return;
         this.stock[target] = !!held;
         this._restate();
         this.clients.forEach((c) => this._tell(c, { ev: 'target', target: target, state: held ? 'waiting' : this._targetState(target),
@@ -84,10 +86,18 @@ class ClusterService extends EventEmitter {
         this.emit('target', target, held ? 'waiting' : this._targetState(target));
     }
 
+    /** base, or base#2, base#3...: a name no other live connection has */
+    _unique(base, self) {
+        const taken = (nm) => Array.from(this.clients).some((x) => x !== self && x.name === nm);
+        if (!taken(base)) return base;
+        for (let k = 2; ; k++) if (!taken(base + '#' + k)) return base + '#' + k;
+    }
+
     /* ---------------- one client ---------------- */
 
     _client(sock) {
         const c = { sock, name: '', buf: Buffer.alloc(0), refs: new Map() };
+        c.name = this._unique('app');               /* until its hello names it */
         this.clients.add(c);
         sock.on('data', (d) => { try { this._data(c, d); } catch (e) { this.emit('warn', 'client ' + c.name + ': ' + e.message); sock.destroy(); } });
         sock.on('error', () => {});
@@ -129,7 +139,9 @@ class ClusterService extends EventEmitter {
     _op(c, m) {
         switch (m.op) {
         case 'hello': {
-            c.name = String(m.app || 'app').slice(0, 64);
+            /* a name another live connection has gets a suffix (an app restarted before its old connection closed,
+             * two copies of one app): layer ids are '<name>:<ref>', so two connections never share one */
+            if (!c.refs.size) c.name = this._unique(String(m.app || 'app').slice(0, 64), c);
             this._tell(c, { ev: 'hello', proto: 1, backend: 'id7', targets: Object.keys(this.targets).map((k) => k + ':' + this.targets[k][0] + 'x' + this.targets[k][1]).join(',') });
             this._tell(c, { ev: 'budget', cap_kb_per_s: this.budgetKBs || 5000, max_kb_per_s: this.budgetKBs || 5000, floor_kb_per_s: 0, reason: 'design center' });
             this.emit('client', c.name, 'on');
@@ -150,7 +162,7 @@ class ClusterService extends EventEmitter {
 
     _layer(c, m) {
         if (m.kind !== 'image') { this._refuse(c, 'layer', m.ref, NOT_YET + ' (' + m.kind + ' layers)'); return; }
-        if (!this.targets[m.target]) { this._refuse(c, 'layer', m.ref, 'no such target'); return; }
+        if (!own(this.targets, m.target)) { this._refuse(c, 'layer', m.ref, 'no such target'); return; }
         if (c.refs.size >= MAX_CLIENT_LAYERS || this.layers.size >= MAX_LAYERS) { this._refuse(c, 'layer', m.ref, 'too many layers'); return; }
         const iw = Math.floor(m.iw), ih = Math.floor(m.ih);
         if (!(iw > 0 && ih > 0 && iw <= 2048 && ih <= 2048 && iw * ih * 4 <= MAX_MESSAGE)) { this._refuse(c, 'layer', m.ref, 'bad image size'); return; }
@@ -287,4 +299,4 @@ function pub(l) {
     return o;
 }
 
-module.exports = { ClusterService, order, TARGETS, CLASSES };
+module.exports = { ClusterService, order, TARGETS, CLASSES, own };
