@@ -1,19 +1,19 @@
 'use strict';
 /* node tools/design-center/test/page_check.js
- * The page in headless Edge: starts the Design Center with Screen Lab, turns the engine to 5000 rpm in Manual, presses
+ * The page in headless Edge: starts the Design Center with Screen Lab (or DC_APP), turns the engine to 5000 rpm in Manual, presses
  * the wheel's menu button, and saves preview/design-center/page-check.png. Checks the HUD window has light in it and
  * both panes say "uncalibrated". Look at the picture too. */
 const { ROOT, start, stop, check, done, fs, path } = require('./helpers');
 const { spawn } = require('child_process');
 const http = require('http');
 
-const PORT = 8180, DBG = 9346;
+const PORT = 8180, DBG = 9346, APP = process.env.DC_APP || 'woodr_screenlab';
 const edge = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].filter((p) => fs.existsSync(p))[0];
 const get = (u) => new Promise((res, rej) => http.get(u, (r) => { let s = ''; r.on('data', (d) => { s += d; }); r.on('end', () => res(s)); }).on('error', rej));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
-    const srv = start(['tools/design-center/server.js', '--app', 'woodr_screenlab', '--port', String(PORT)]);
+    const srv = start(['tools/design-center/server.js', '--app', APP, '--port', String(PORT)]);
     const prof = fs.mkdtempSync(path.join(require('os').tmpdir(), 'dc-edge-'));
     const br = spawn(edge, ['--headless=new', '--no-first-run', '--user-data-dir=' + prof, '--remote-debugging-port=' + DBG, '--window-size=1600,1000', 'about:blank'], { stdio: 'ignore' });
     try {

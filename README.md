@@ -99,6 +99,11 @@ python kit/tools/build.py <app_id>                             # needs oap-sdk/ 
 ```
 Bump `version` in the app's `app.json` on every change you want the car to pick up.
 
+**Design Center:** `node tools/design-center/server.js --app <app_id>`, then open http://127.0.0.1:8090: the centre screen,
+the instrument cluster and the head-up display side by side, with the HUD app running beside the app, signals and
+the steering wheel on a panel. The centre screen is exact; the cluster and HUD are a stand-in, not yet calibrated
+against the car. See [tools/design-center](tools/design-center/README.md).
+
 Apps run on Node 8.16: no `?.`, `??`, object spread or `Array.flat`.
 
 ## Kit

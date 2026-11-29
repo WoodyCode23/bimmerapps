@@ -28,6 +28,7 @@ const NUM = ['z', 'x', 'y', 'w', 'h', 'opacity', 'rotate', 'sx', 'sy', 'px', 'py
 const FLAGS = ['visible', 'exclusive', 'yield'];
 const DEFAULTS = { class: 'content', z: 0, visible: 1, opacity: 1, rotate: 0, sx: 1, sy: 1, exclusive: 0, yield: 1, sampling: 'nearest', fps: 0 };
 const LOOP_MS = 20;
+const BURST = 1.5;           /* a layer's write tokens: fps a second, at most this many saved (absorbs timing jitter, keeps the rate) */
 const NOT_YET = 'not in the Design Center yet';
 
 class ClusterService extends EventEmitter {
@@ -155,7 +156,7 @@ class ClusterService extends EventEmitter {
         if (!(iw > 0 && ih > 0 && iw <= 2048 && ih <= 2048 && iw * ih * 4 <= MAX_MESSAGE)) { this._refuse(c, 'layer', m.ref, 'bad image size'); return; }
         const t = this.targets[m.target], id = (c.name || 'app') + ':' + m.ref;
         const l = Object.assign({}, DEFAULTS, { id: id, client: c.name, ref: m.ref, target: m.target, kind: 'image', seq: ++this.seq,
-            x: 0, y: 0, w: t[0], h: t[1], iw: iw, ih: ih, image: Buffer.alloc(iw * ih * 4), shown: null, dirty: null, have: false, lastAt: 0, state: undefined });   /* (undefined: announced by _restate) */
+            x: 0, y: 0, w: t[0], h: t[1], iw: iw, ih: ih, image: Buffer.alloc(iw * ih * 4), shown: null, dirty: null, have: false, lastAt: 0, tokens: BURST, tokAt: Date.now(), state: undefined });   /* (undefined: announced by _restate) */
         fields(l, m);
         c.refs.set(m.ref, id);
         this.layers.set(id, l);
@@ -196,6 +197,9 @@ class ClusterService extends EventEmitter {
             });
         }
         if (!l.have) { l.have = true; this._restate(true, id); }
+        /* written now when the layer's rate and the budget allow, as the car writes on arrival; else the loop
+         * writes it when they do (Windows timers tick in ~16 ms steps, too coarse to pace by the loop alone) */
+        this._write();
     }
 
     _dirty(l, x, y, w, h) {
@@ -214,7 +218,10 @@ class ClusterService extends EventEmitter {
         const budget = this.budgetKBs ? this.budgetKBs * 1000 : Infinity;
         const due = Array.from(this.layers.values()).filter((l) => l.dirty && l.have).sort((a, b) => a.lastAt - b.lastAt);
         for (const l of due) {
-            if (l.fps > 0 && now - l.lastAt < 1000 / l.fps - LOOP_MS / 2) continue;
+            if (l.fps > 0) {
+                l.tokens = Math.min(BURST, l.tokens + (now - l.tokAt) * l.fps / 1000); l.tokAt = now;
+                if (l.tokens < 1) continue;
+            }
             const d = l.dirty, r = { x: d.x, y: d.y, w: d.x2 - d.x, h: d.y2 - d.y }, bytes = r.w * r.h * 4;
             if (used + bytes > budget && used > 0) break;           /* the rest waits for the budget (one write always goes) */
             const whole = r.w === l.iw && r.h === l.ih;
@@ -224,6 +231,7 @@ class ClusterService extends EventEmitter {
             if (!l.shown) l.shown = Buffer.alloc(l.image.length);
             if (whole) px.copy(l.shown); else for (let y = 0; y < r.h; y++) px.copy(l.shown, ((r.y + y) * l.iw + r.x) * 4, y * r.w * 4, (y + 1) * r.w * 4);
             l.dirty = null; l.lastAt = now;
+            if (l.fps > 0) l.tokens -= 1;
             used += bytes; this.spent.push([now, bytes]);
             this.emit('pixels', l.id, whole ? null : [r], px);
         }
