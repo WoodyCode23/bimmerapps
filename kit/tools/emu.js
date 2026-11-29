@@ -38,6 +38,7 @@
  *   {t:'ccu', turn: n} | {t:'ccu', press: bool} | {t:'ccu', tilt: 'N'|'E'|'S'|'W'|null}
  *   {t:'hmi', a: 'back'|'home'|'open', screen}   {t:'click', id}  (an HMI button)
  *   {t:'set', k, v}  {t:'sig', mode: 'demo'|'manual', v: {rpm, speed, coolant, oil, gear, gLong, gLat, torque}}
+ *   {t:'feed', iface, field, value}       a vehicle signal as the car sends it (hu.feed in the app's stub)
  *   {t:'app', id}  {t:'restart'}
  *   {t:'drop', why}                       the page's renderer dropped the client: the connection is closed
  *   {t:'rerror', s}                       an error the renderer would send the app (ERROR)
@@ -69,7 +70,8 @@ const appTitles = () => listApps().reduce((o, id) => { try { o[id] = JSON.parse(
 let appId = args[0];
 if (!appId || listApps().indexOf(appId) < 0) { console.error('usage: node kit/tools/emu.js <app> [--port 8077] [--bg file.png] [--no-touch]\napps: ' + listApps().join(' ')); process.exit(2); }
 // (a short path: Unix socket paths are limited to ~104 bytes)
-const SOCK = path.join(os.tmpdir(), 'mgu-emu-' + process.pid + '.sock');
+// (on Windows a named pipe: a path in the temp folder cannot be listened on there)
+const SOCK = process.platform === 'win32' ? '\\\\.\\pipe\\mgu-emu-' + process.pid : path.join(os.tmpdir(), 'mgu-emu-' + process.pid + '.sock');
 const MAX_MSG = 24 << 20;                       // a bigger message ends the connection (PROTOCOL.md "Framing")
 const PAGE_BEHIND = 8 << 20, PAGE_GONE = 64 << 20;   // bytes queued to a page: frames wait for it / it is closed
 
@@ -541,6 +543,8 @@ function onPage(ws, m) {
         break;
     case 'click': toChild({ t: 'click', id: String(m.id) }); break;
     case 'set': toChild({ t: 'set', k: String(m.k), v: m.v }); break;
+    // any vehicle signal as the car would send it (the Design Center's steering wheel): handed to the app's stub
+    case 'feed': if (typeof m.iface === 'string' && typeof m.field === 'string') toChild({ t: 'feed', iface: m.iface, field: m.field, value: m.value }); break;
     case 'sig':
         Sig.mode = m.mode === 'manual' ? 'manual' : 'demo';
         if (m.v && typeof m.v === 'object') {
@@ -618,7 +622,9 @@ function build() {
     App.waiting = null;
     setStatus('building');
     let outText = '';
-    const p = App.building = spawn('python3', [path.join(ROOT, 'kit', 'tools', 'build.py'), id], { cwd: ROOT });
+    // EMU_PYTHON: the python to build with (on Windows python3 is often only the Store's stand-in); EMU_PREVIEW_ONLY: build
+    // without BMW's oap-sdk (no installable package, which the emulator does not need)
+    const p = App.building = spawn(process.env.EMU_PYTHON || 'python3', [path.join(ROOT, 'kit', 'tools', 'build.py')].concat(process.env.EMU_PREVIEW_ONLY ? ['--preview-only'] : [], [id]), { cwd: ROOT });
     p.stdout.on('data', (d) => { outText += d; });
     p.stderr.on('data', (d) => { outText += d; });
     p.on('error', (e) => { outText += String(e); });

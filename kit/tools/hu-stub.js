@@ -380,6 +380,7 @@ function runLive(stage, dataDir) {
             if (!m.grabbed) hmiCcu({ frontRotaryEncoderOperation: e.knob, pb: e.pb, df: e.df });
         } else if (m.t === 'click') ui.comp(m.id).emit('action', {});
         else if (m.t === 'tap') hmiTap(Number(m.x), Number(m.y));
+        else if (m.t === 'feed') hu.feed(String(m.iface), String(m.field), m.value);
         else if (m.t === 'reconnect') reconnect();
         else if (m.t === 'hmi') {
             if (m.a === 'back') back();

@@ -26,3 +26,8 @@ apps/woodr_audiolab
 apps/woodr_studio
 apps/woodr_scout
 apps/woodr_store
+
+# plan workspaces and the Design Center's own scratch (shared folder, page checks)
+.superpowers/
+preview/emu/
+preview/design-center/
