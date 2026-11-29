@@ -1,0 +1,157 @@
+'use strict';
+/**
+ * server.js - the Design Center: the car's three screens on this computer.
+ *
+ *   node tools/design-center/server.js --app <centre-screen app> [--hud woodr_hud] [--port 8090]   ->  http://127.0.0.1:8090
+ *
+ * Runs, on this computer only (127.0.0.1):
+ *   - the kit's emulator twice (kit/tools/emu.js): the centre-screen app on port+1 (shown in the page, exact: the
+ *     car's own draw engine) and the HUD app on port+2. Both share one folder standing in for the head unit's
+ *     /dev/shm/woody (WOODY_SHM), so the HUD menu sees the other app as on the car.
+ *   - the cluster-render stand-in (cluster-service.js); shim.js points both apps' cluster client at it.
+ *   - the page (web/design-center) and its WebSocket /dc:
+ *       to the page:   {t:'hello', centre, hudApp, centreApp, targets, hudWindow, panelBottom}  {t:'apps', apps}
+ *                      {t:'layer', layer}  {t:'drop', id}  {t:'gate', menu, roll}  {t:'target', target, state}
+ *                      binary: u32 id length | id (utf8) | u16 n | n x {u16 x, y, w, h} | pixels (RGBA; n 0: whole)
+ *       from the page: {t:'sig', mode, v}  (to both apps)   {t:'wheel', b: 'menu'|'up'|'down'|'press'}  (to both apps)
+ *                      {t:'stock', target, on}  (the stock HMI's pop-up takes the target)
+ */
+const fs = require('fs');
+const os = require('os');
+const http = require('http');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+const { ClusterService, TARGETS } = require('./cluster-service');
+const { accept } = require('./ws');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const WEB = path.join(ROOT, 'web', 'design-center');
+const args = process.argv.slice(2);
+const opt = (k, d) => { const i = args.indexOf(k); return i < 0 ? d : args[i + 1]; };
+const PORT = Number(opt('--port', 8090));
+const CENTRE = opt('--app', 'woodr_launch'), HUD = opt('--hud', 'woodr_hud');
+const SHM = path.join(ROOT, 'preview', 'design-center', 'shm');
+const PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\woody-dc-' + process.pid : path.join(os.tmpdir(), 'woody-dc-' + process.pid + '.sock');
+const HUD_WINDOW = { x: 120, y: 100, w: 570, h: 278 }, PANEL_BOTTOM = 646, GATE_MS = 700;
+const WHEEL = 'de.bmw.infotainment.controlelements.SteeringWheelPushButton';
+const log = (s) => console.log('design-center: ' + s);
+
+function python() {
+    if (process.env.EMU_PYTHON) return process.env.EMU_PYTHON;
+    if (process.platform === 'win32') { try { return execFileSync('py', ['-3', '-c', 'import sys;print(sys.executable)']).toString().trim(); } catch (e) { /* none */ } }
+    return 'python3';
+}
+
+/* ---------------- the pages ---------------- */
+const pages = new Set();
+const toPages = (x) => pages.forEach((p) => p.send(x));
+function pixelsMsg(id, rects, px) {
+    const idb = Buffer.from(id, 'utf8'), n = rects ? rects.length : 0, h = Buffer.alloc(4 + idb.length + 2 + n * 8);
+    h.writeUInt32LE(idb.length, 0); idb.copy(h, 4); h.writeUInt16LE(n, 4 + idb.length);
+    (rects || []).forEach((r, i) => { const o = 6 + idb.length + i * 8; h.writeUInt16LE(r.x, o); h.writeUInt16LE(r.y, o + 2); h.writeUInt16LE(r.w, o + 4); h.writeUInt16LE(r.h, o + 6); });
+    return Buffer.concat([h, px]);
+}
+
+/* ---------------- the cluster-render stand-in ---------------- */
+const svc = new ClusterService({ path: PIPE });
+svc.on('layer', (l) => toPages({ t: 'layer', layer: l }));
+svc.on('drop', (id) => toPages({ t: 'drop', id }));
+svc.on('pixels', (id, rects, px) => toPages(pixelsMsg(id, rects, px)));
+svc.on('target', (target, state) => toPages({ t: 'target', target, state }));
+svc.on('client', (name, s) => log('cluster client ' + name + ' ' + s));
+svc.on('warn', (s) => log(s));
+
+/* ---------------- the two apps, each in the kit's emulator ---------------- */
+const apps = [{ id: CENTRE, port: PORT + 1, status: 'starting', text: '' }, { id: HUD, port: PORT + 2, status: 'starting', text: '' }];
+const appsMsg = () => ({ t: 'apps', apps: apps.map((a) => ({ id: a.id, port: a.port, status: a.status, text: a.text })) });
+function launch(a) {
+    const env = Object.assign({}, process.env, {
+        EMU_PREVIEW_ONLY: '1', EMU_PYTHON: python(), WOODY_SHM: SHM, DC_CLUSTER_SOCK: PIPE,
+        NODE_OPTIONS: ((process.env.NODE_OPTIONS || '') + ' --require ' + JSON.stringify(path.join(__dirname, 'shim.js'))).trim(),
+    });
+    a.proc = spawn(process.execPath, [path.join(ROOT, 'kit', 'tools', 'emu.js'), a.id, '--port', String(a.port)], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const out = (d) => String(d).split('\n').filter((x) => x.trim()).forEach((x) => console.log('  [' + a.id + '] ' + x));
+    a.proc.stdout.on('data', out); a.proc.stderr.on('data', out);
+    a.proc.on('exit', (code) => { a.status = 'exited'; a.text = 'its emulator stopped (' + code + ')'; toPages(appsMsg()); });
+    connectEmu(a);
+}
+/** the server talks to each emulator as a page does: its status, and signals and the wheel to it */
+function connectEmu(a) {
+    let ws;
+    try { ws = new WebSocket('ws://127.0.0.1:' + a.port + '/ws'); } catch (e) { setTimeout(() => connectEmu(a), 500); return; }
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => { a.ws = ws; };
+    ws.onmessage = (e) => {
+        if (typeof e.data !== 'string') return;               /* the centre screen's frames: the page draws them from the emulator itself */
+        let m; try { m = JSON.parse(e.data); } catch (x) { return; }
+        if (m.t === 'status') { a.status = m.s; a.text = String(m.text || '').slice(-2000); toPages(appsMsg()); }
+    };
+    ws.onclose = () => { a.ws = null; if (a.status !== 'exited') setTimeout(() => connectEmu(a), 500); };
+    ws.onerror = () => {};
+}
+const toApps = (m) => apps.forEach((a) => { if (a.ws && a.ws.readyState === 1) a.ws.send(JSON.stringify(m)); });
+function feed(field, on, off, ms) {
+    toApps({ t: 'feed', iface: WHEEL, field, value: on });
+    setTimeout(() => toApps({ t: 'feed', iface: WHEEL, field, value: off }), ms);
+}
+const WHEEL_DO = {
+    menu: () => feed('statusSpecialFunctionButton', { operationPushButtonSpecialFunction: 'TASTER_GEDRUECKT' }, { operationPushButtonSpecialFunction: 'KEINE_AKTION' }, 150),
+    up: () => feed('statusRotarySteps', { operationStepsKnurlSteeringWheel: 128 }, { operationStepsKnurlSteeringWheel: 127 }, 100),
+    down: () => feed('statusRotarySteps', { operationStepsKnurlSteeringWheel: 126 }, { operationStepsKnurlSteeringWheel: 127 }, 100),
+    press: () => feed('statusRotaryPress', { operationPushButtonKnurlSteeringWheel: 'RAENDELRAD_GEDRUECKT' }, { operationPushButtonKnurlSteeringWheel: 0 }, 150),
+};
+
+/* ---------------- the wheel gate's files, as the HUD app writes them in the shared folder ---------------- */
+const gate = { menu: false, roll: false };
+setInterval(() => {
+    const fresh = (f) => { try { return Date.now() - fs.statSync(path.join(SHM, f)).mtimeMs < GATE_MS; } catch (e) { return false; } };
+    const g = { menu: fresh('wheelgate.menu'), roll: fresh('wheelgate.roll') };
+    if (g.menu !== gate.menu || g.roll !== gate.roll) { Object.assign(gate, g); toPages(Object.assign({ t: 'gate' }, gate)); }
+}, 200).unref();
+
+/* ---------------- http and the page socket ---------------- */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const HOSTS = ['127.0.0.1:' + PORT, 'localhost:' + PORT];
+const server = http.createServer((req, res) => {
+    if (HOSTS.indexOf(String(req.headers.host)) < 0) { res.writeHead(403); res.end(); return; }
+    const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html';
+    const file = path.resolve(WEB, rel);
+    if (file.indexOf(WEB) !== 0) { res.writeHead(403); res.end(); return; }
+    fs.readFile(file, (e, b) => {
+        if (e) { res.writeHead(404); res.end(); return; }
+        res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+        res.end(b);
+    });
+});
+server.on('upgrade', (req, sock, head) => {
+    if (HOSTS.indexOf(String(req.headers.host)) < 0 || req.url !== '/dc') { sock.destroy(); return; }
+    const ws = accept(req, sock, head);
+    if (!ws) return;
+    pages.add(ws);
+    ws.on('close', () => pages.delete(ws));
+    ws.on('message', (m) => {
+        try {
+            if (m.t === 'sig') toApps({ t: 'sig', mode: m.mode === 'manual' ? 'manual' : 'demo', v: m.v || {} });
+            else if (m.t === 'wheel' && WHEEL_DO[m.b]) WHEEL_DO[m.b]();
+            else if (m.t === 'stock' && TARGETS[m.target]) svc.setStock(m.target, !!m.on);
+        } catch (e) { log('page message: ' + e.message); }
+    });
+    /* the whole picture first: who is running, every layer and its pixels as the display has them */
+    ws.send({ t: 'hello', centre: 'http://127.0.0.1:' + (PORT + 1) + '/', hudApp: HUD, centreApp: CENTRE, targets: svc.snapshot().targets, hudWindow: HUD_WINDOW, panelBottom: PANEL_BOTTOM });
+    ws.send(appsMsg());
+    svc.snapshot().layers.forEach((l) => { ws.send({ t: 'layer', layer: l }); const img = svc.image(l.id); if (img) ws.send(pixelsMsg(l.id, null, img)); });
+    ws.send(Object.assign({ t: 'gate' }, gate));
+});
+
+function stopAll() { apps.forEach((a) => { try { if (process.platform === 'win32' && a.proc) execFileSync('taskkill', ['/pid', String(a.proc.pid), '/t', '/f'], { stdio: 'ignore' }); else if (a.proc) a.proc.kill(); } catch (e) { /* gone */ } }); }
+process.on('exit', stopAll);
+process.on('SIGINT', () => process.exit(0));
+process.on('SIGTERM', () => process.exit(0));
+
+fs.mkdirSync(SHM, { recursive: true });
+svc.listen().then(() => {
+    server.listen(PORT, '127.0.0.1', () => {
+        log('http://127.0.0.1:' + PORT + '  (centre screen: ' + CENTRE + ', HUD: ' + HUD + ')');
+        apps.forEach(launch);
+    });
+}).catch((e) => { log('cannot start: ' + e.message); process.exit(1); });
