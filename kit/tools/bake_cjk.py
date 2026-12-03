@@ -35,6 +35,10 @@ def main():
     spec.loader.exec_module(baker)
     baker.FONTDIR = str(font.parent)
     words = json.loads((ROOT / 'kit/runtime/locales/zh-CN.json').read_text(encoding='utf-8'))
+    # Per-app overlays (kit/runtime/locales/apps/<app>/zh-CN.json) share the one atlas.
+    for overlay in sorted((ROOT / 'kit/runtime/locales/apps').glob('*/zh-CN.json')):
+        for key, value in json.loads(overlay.read_text(encoding='utf-8')).items():
+            words['%s:%s' % (overlay.parent.name, key)] = value
     if diagnostic:
         from build_diagnostic_zh import catalog
         words.update(catalog())
