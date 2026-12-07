@@ -1,4 +1,4 @@
-# woody-apps
+# BimmerApps
 
 Apps for a 2022 BMW G80 M3 (iDrive 7 / MGU), installed over Wi-Fi from the
 [MGU Store](https://github.com/robertnisipeanu/mgu-store).
@@ -57,7 +57,7 @@ The Scout box's software and its car app are not in this repository. Contact me 
 section at [bimmerapps.com](https://bimmerapps.com/#contact).
 
 ## Install
-MGU Store → Settings → Add source → `WoodyCode23/woody-apps` → channel `branch:main` → Check now.
+MGU Store → Settings → Add source → `WoodyCode23/bimmerapps` → channel `branch:main` → Check now.
 
 The apps need the GPU renderer (`idrive7-renderd`) and controller gate (`mgu-inputgate`). Those
 are not shipped here: install anything from `cauliflowermossgrape/idrive7-apps` first, which
