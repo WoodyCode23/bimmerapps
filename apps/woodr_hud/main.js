@@ -65,6 +65,9 @@ async function background(bg) {
     const cr = ClusterRender ? new ClusterRender(APP_ID) : null;
     if (cr) {
         cr.on('layer', (ref, s, why) => log.info('hud layer ' + ref + ': ' + s + (why ? ' (' + why + ')' : '')));
+        /* the renderer keeps an app that made the cluster restart twice off the displays until the next ignition cycle */
+        cr.on('quarantine', (why) => { if (why) log.warn('hud: kept off the displays until the next ignition cycle: ' + why); });
+        cr.on('budget', (cap, max, why) => log.info('hud: upload cap ' + cap + ' of ' + max + ' KB/s' + (why ? ' (' + why + ')' : '')));
         cr.connect();
     } else log.warn('cluster_render_client missing');
     let menuLayer = 0, frameLayer = 0, frameKey = '', frameVisible = false;

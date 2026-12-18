@@ -9,7 +9,7 @@ hand. It is now separate:
 | File | What it is |
 |---|---|
 | `woodr-wheelgate.cpp` | the wheel part alone: it looks only at the steering wheel's service and passes everything else on |
-| `tool/` | the Store tool `woodr-wheelgate` 1.0.0: `woodr-wheelgate.so` (sha256 `9a0e9a433060d60326c3ee3371d705a91e11330d66ee54c227645df10c0cd2f5`, 14336 bytes), its boot guard, two units and a drop-in for `hmi.service` |
+| `tool/` | the Store tool `woodr-wheelgate` 1.0.1 (the library is unchanged since 1.0.0): `woodr-wheelgate.so` (sha256 `9a0e9a433060d60326c3ee3371d705a91e11330d66ee54c227645df10c0cd2f5`, 14336 bytes), its boot guard, two units and a drop-in for `hmi.service` |
 
 It installs from this repository's Store source like any tool (MGU Store, this source, "Wheel gate"), into
 `/var/opt/woodr-wheelgate`, and loads at the next head-unit start **beside** the stock controller gate. Neither
