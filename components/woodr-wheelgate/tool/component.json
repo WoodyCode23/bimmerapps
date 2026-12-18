@@ -1,7 +1,7 @@
 {
   "id": "woodr-wheelgate",
   "kind": "tool",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "Wheel gate",
   "description": "Lets the HUD's menu have the steering wheel's menu button and roller; loads into the HMI at the next start, beside the controller gate (iDrive 7)",
   "mguHmi": [
