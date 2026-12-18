@@ -63,7 +63,7 @@ class ClusterService extends EventEmitter {
         this.seq = 0; this.animSeq = 0;
         this.stock = {};                           /* target -> true while the stock HMI holds it (setStock) */
         this.spent = [];                           /* [time, bytes] written in the last second (the budget) */
-        this.lastStats = { t: 0, clients: [], upload: 0, budgetKBs: this.budgetKBs };
+        this.lastStats = { at: 0, clients: [], upload: 0, budgetKBs: this.budgetKBs };
         this.server = null; this.timer = null; this.statTimer = null;
     }
 
@@ -168,7 +168,7 @@ class ClusterService extends EventEmitter {
             out.push({ name: c.name, msgsPerS: rate('msgs'), bytesPerS: rate('bytes'), pixelBytesPerS: rate('pixels'), uploadBytesPerS: rate('up'),
                 avg10: { msgsPerS: avg('msgs'), bytesPerS: avg('bytes'), pixelBytesPerS: avg('pixels'), uploadBytesPerS: avg('up') }, total: t });
         });
-        this.lastStats = { t: now, clients: out, upload: up, budgetKBs: this.budgetKBs };
+        this.lastStats = { at: now, clients: out, upload: up, budgetKBs: this.budgetKBs };
         this.emit('stats', this.lastStats);
         return this.lastStats;
     }

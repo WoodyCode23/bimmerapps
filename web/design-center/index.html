@@ -35,6 +35,15 @@ button:active, button.on { border-color: var(--accent); }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #3a3d47; margin-right: 6px; }
 .dot.on { background: var(--ok); }
 .small { font-size: 12px; color: var(--dim); }
+#fxbanner { background: #3a1018; color: #ff8a9a; border-bottom: 1px solid var(--accent); padding: 6px 14px; font-size: 13px; }
+.note { font-size: 11px; margin: 2px 0; white-space: pre-wrap; word-break: break-word; }
+.note.error { color: #ff8a9a; } .note.warn { color: var(--warn); }
+table.costs { width: 100%; border-collapse: collapse; font-size: 11px; }
+table.costs th { text-align: right; color: var(--dim); font-weight: normal; padding: 1px 3px; } table.costs th:first-child, table.costs td.name { text-align: left; }
+table.costs td { text-align: right; padding: 1px 3px; font-variant-numeric: tabular-nums; } table.costs td.name { color: var(--text); max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+table.costs tr.busy td { color: var(--warn); }
+.small.bad { color: var(--warn); }
+label.chk { display: flex; gap: 8px; align-items: center; font-size: 13px; cursor: pointer; }
 pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height: 160px; overflow: auto; margin: 0; }
 @media (max-width: 1100px) { main { grid-template-columns: 1fr; } .row { grid-template-columns: 1fr; } }
 </style>
@@ -44,6 +53,7 @@ pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height
   <h1>DESIGN <span>CENTER</span></h1>
   <div id="apps">starting...</div>
 </header>
+<div id="fxbanner" hidden></div>
 <main>
   <div class="screens">
     <div class="pane centre"><h2>CENTRE SCREEN</h2><iframe id="centre" title="Centre screen"></iframe></div>
@@ -72,13 +82,30 @@ pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height
       <p class="small">On: the HUD is taken as when the car shows its own pop-up. Layers that yield wait.</p>
     </section>
     <section>
+      <h3>CAR GUIDES (G80 M3)</h3>
+      <label class="chk"><input type="checkbox" id="guides"> Mark what a cluster theme must keep clear</label>
+      <p class="small">Red: everything below y 646 (BMW's bottom strip; covering it leaves stray black boxes). Amber: the gear box and the belt lamp. Measured on the car.</p>
+    </section>
+    <section>
+      <h3>WHAT THE APPS COST</h3>
+      <table class="costs" id="costs"></table>
+      <p class="small" id="upload">Written to the display: 0 KB/s.</p>
+      <p class="small bad" id="costnote" hidden>An amber app keeps sending (over 20 KB/s or 60 messages a second on average). The cluster link is about 5,000 KB/s shared with the map: a theme should cost almost nothing once it is set up. Send a value when it changes, and let animations move it.</p>
+    </section>
+    <section>
+      <h3 id="fxhead" hidden>SHADER ERRORS AND NOTES</h3>
+      <div id="fxerr"></div>
+    </section>
+    <section>
       <h3>NOTES</h3>
-      <p class="small">Centre screen: the car's own draw engine. Cluster and HUD: a stand-in for the cluster renderer, and the pictures behind them are placeholders until the calibration session at the car.</p>
+      <p class="small">Centre screen: the car's own draw engine. Cluster and HUD: a stand-in for the cluster renderer, and the pictures behind them are placeholders until the calibration session at the car. Shaders: <span id="webgl"></span>.</p>
       <pre id="err"></pre>
     </section>
   </aside>
 </main>
 <script src="stack.js"></script>
+<script src="fx.js"></script>
+<script src="gl.js"></script>
 <script src="dc.js"></script>
 </body>
 </html>

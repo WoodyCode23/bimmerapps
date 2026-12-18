@@ -55,10 +55,47 @@ function page(url, ms) {
     });
 }
 
+/** headless Edge (or null where it is not installed) */
+function edgePath() {
+    return ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', '/usr/bin/microsoft-edge', '/usr/bin/chromium', '/usr/bin/google-chrome']
+        .filter((p) => fs.existsSync(p))[0] || null;
+}
+/**
+ * A headless browser on `url`: { ev(expr) -> value, shot(file), close() }. WebGL goes through the software
+ * renderer, so it works without a GPU.
+ */
+async function browser(url, o) {
+    o = o || {};
+    const http = require('http'), os = require('os'), { spawn } = require('child_process');
+    const dbg = o.debugPort || 9347, W = o.width || 1600, H = o.height || 1000;
+    const get = (u) => new Promise((res, rej) => http.get(u, (r) => { let s = ''; r.on('data', (d) => { s += d; }); r.on('end', () => res(s)); }).on('error', rej));
+    const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-edge-'));
+    const br = spawn(edgePath(), ['--headless=new', '--no-first-run', '--user-data-dir=' + prof, '--remote-debugging-port=' + dbg, '--window-size=' + W + ',' + H,
+        '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', 'about:blank'], { stdio: 'ignore' });
+    let tabs = null;
+    for (let i = 0; i < 60 && !tabs; i++) { await new Promise((r) => setTimeout(r, 250)); try { tabs = JSON.parse(await get('http://127.0.0.1:' + dbg + '/json')); } catch (e) { /* not yet */ } }
+    if (!tabs) { br.kill(); throw new Error('the browser did not start'); }
+    const ws = new WebSocket(tabs.filter((t) => t.type === 'page')[0].webSocketDebuggerUrl);
+    await new Promise((r) => { ws.onopen = r; });
+    let id = 0; const waiting = {};
+    ws.onmessage = (m) => { const j = JSON.parse(m.data); if (j.id && waiting[j.id]) { waiting[j.id](j.result || j.error); delete waiting[j.id]; } };
+    const send = (method, params) => new Promise((res) => { const n = ++id; waiting[n] = res; ws.send(JSON.stringify({ id: n, method, params: params || {} })); });
+    const b = {
+        send,
+        ev: async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error('page: ' + JSON.stringify(r.exceptionDetails.exception || r.exceptionDetails).slice(0, 300)); return r.result ? r.result.value : JSON.stringify(r); },
+        shot: async (file, clip) => { const r = await send('Page.captureScreenshot', Object.assign({ format: 'png' }, clip ? { clip: Object.assign({ scale: 1 }, clip) } : {})); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, Buffer.from(r.data, 'base64')); return file; },
+        close: () => { try { ws.close(); } catch (e) { /* gone */ } try { br.kill(); } catch (e) { /* gone */ } },
+    };
+    await send('Page.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url });
+    return b;
+}
+
 let failed = 0;
 async function check(name, fn) {
     try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e && e.stack || e).split('\n').slice(0, 3).join('\n     ')); }
 }
 function done() { console.log(failed ? 'FAILED: ' + failed : 'all ok'); process.exit(failed ? 1 : 0); }
 
-module.exports = { ROOT, python, start, stop, page, check, done, fs, path };
+module.exports = { ROOT, python, start, stop, page, check, done, fs, path, edgePath, browser };
