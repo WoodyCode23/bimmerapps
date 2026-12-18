@@ -1,0 +1,48 @@
+{
+  "id": "woodr_cluster",
+  "title": "Cluster",
+  "description": "A starter custom instrument cluster to copy and change: a dark shader background, a rev dial and a speed dial whose needles the cluster turns by itself, and the speed and gear as digits. Off until \"Show my cluster\" is on. Read-only: signals in, pixels out.",
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "OAB5",
+  "iconGlyph": "live_data",
+  "autostart": true,
+  "mguHmi": [
+    "ID7"
+  ],
+  "signals": {
+    "de.bmw.infotainment.vehicle.CDS": {
+      "statusEngineSpeed2": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "the gear and the selector position, for the gear under the speed",
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Cluster",
+      "buttons": [
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "show",
+      "label": "Show my cluster",
+      "type": "bool",
+      "default": false,
+      "hudLabel": "My cluster"
+    }
+  ]
+}

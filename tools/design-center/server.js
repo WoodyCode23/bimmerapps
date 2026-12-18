@@ -10,11 +10,15 @@
  *     /dev/shm/woody (WOODY_SHM), so the HUD menu sees the other app as on the car.
  *   - the cluster-render stand-in (cluster-service.js); shim.js points both apps' cluster client at it.
  *   - the page (web/design-center) and its WebSocket /dc:
- *       to the page:   {t:'hello', centre, hudApp, centreApp, targets, hudWindow, panelBottom}  {t:'apps', apps}
+ *       to the page:   {t:'hello', centre, hudApp, centreApp, targets, hudWindow, panelBottom, guides}  {t:'apps', apps}
  *                      {t:'layer', layer}  {t:'drop', id}  {t:'gate', menu, roll}  {t:'target', target, state}
- *                      binary: u32 id length | id (utf8) | u16 n | n x {u16 x, y, w, h} | pixels (RGBA; n 0: whole)
+ *                      what the stand-in tells (see cluster-service.js): {t:'effect'|'uniform'|'bind'|'link'|'anim'|'stop'|
+ *                      'asset'|'value'|'font'|'cutout'|'note'|'stats', ...the event's fields}
+ *                      binary: u32 id length | id (utf8) | u16 n | n x {u16 x, y, w, h} | pixels (RGBA, or R8 for an
+ *                      r8 asset; n 0: whole)
  *       from the page: {t:'sig', mode, v}  (to both apps)   {t:'wheel', b: 'menu'|'up'|'down'|'press'}  (to both apps)
  *                      {t:'stock', target, on}  (the stock HMI's pop-up takes the target)
+ *                      {t:'shader', id, ok, log}  (the page compiled a layer's shader: its log when it did not)
  */
 const fs = require('fs');
 const os = require('os');
@@ -27,6 +31,7 @@ if (typeof WebSocket === 'undefined') {
 }
 const { ClusterService, TARGETS, own } = require('./cluster-service');
 const { accept } = require('./ws');
+const STACK = require('../../web/design-center/stack.js');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const WEB = path.join(ROOT, 'web', 'design-center');
@@ -37,7 +42,7 @@ const CENTRE = opt('--app', 'woodr_launch'), HUD = opt('--hud', 'woodr_hud');
 const NO_APPS = args.indexOf('--no-apps') >= 0;           /* the page and the stand-in only (tests, or apps run by hand) */
 const SHM = path.join(ROOT, 'preview', 'design-center', 'shm');
 const PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\woody-dc-' + process.pid : path.join(os.tmpdir(), 'woody-dc-' + process.pid + '.sock');
-const HUD_WINDOW = { x: 120, y: 100, w: 570, h: 278 }, PANEL_BOTTOM = 646, GATE_MS = 700;
+const HUD_WINDOW = STACK.HUD_WINDOW, PANEL_BOTTOM = STACK.PANEL_BOTTOM, GATE_MS = 700;
 const WHEEL = 'de.bmw.infotainment.controlelements.SteeringWheelPushButton';
 const log = (s) => console.log('design-center: ' + s);
 
@@ -59,10 +64,18 @@ function pixelsMsg(id, rects, px) {
 
 /* ---------------- the cluster-render stand-in ---------------- */
 const svc = new ClusterService({ path: PIPE });
-svc.on('layer', (l) => toPages({ t: 'layer', layer: l }));
-svc.on('drop', (id) => toPages({ t: 'drop', id }));
-svc.on('pixels', (id, rects, px) => toPages(pixelsMsg(id, rects, px)));
-svc.on('target', (target, state) => toPages({ t: 'target', target, state }));
+/** one stand-in event as the page takes it (the same for a live event and for a late page's replay) */
+function toPage(ws, name, a, b, c) {
+    if (name === 'pixels') ws.send(pixelsMsg(a, b, c));
+    else if (name === 'layer') ws.send({ t: 'layer', layer: a });
+    else if (name === 'drop') ws.send({ t: 'drop', id: a });
+    else if (name === 'target') ws.send({ t: 'target', target: a, state: b });
+    else if (name === 'client' || name === 'warn') return;
+    else ws.send(Object.assign({ t: name }, a));
+}
+['layer', 'drop', 'pixels', 'target', 'effect', 'uniform', 'bind', 'link', 'anim', 'stop', 'asset', 'value', 'font', 'cutout', 'note', 'stats'].forEach((name) => {
+    svc.on(name, (a, b, c) => pages.forEach((p) => toPage(p, name, a, b, c)));
+});
 svc.on('client', (name, s) => log('cluster client ' + name + ' ' + s));
 svc.on('warn', (s) => log(s));
 
@@ -140,15 +153,17 @@ server.on('upgrade', (req, sock, head) => {
     ws.on('close', () => pages.delete(ws));
     ws.on('message', (m) => {
         try {
-            if (m.t === 'sig') toApps({ t: 'sig', mode: m.mode === 'manual' ? 'manual' : 'demo', v: m.v || {} });
+            if (m.t === 'shader' && typeof m.id === 'string') svc.shaderResult(m.id, !!m.ok, String(m.log || '').slice(0, 4000));
+            else if (m.t === 'sig') toApps({ t: 'sig', mode: m.mode === 'manual' ? 'manual' : 'demo', v: m.v || {} });
             else if (m.t === 'wheel' && WHEEL_DO[m.b]) WHEEL_DO[m.b]();
             else if (m.t === 'stock' && own(TARGETS, m.target)) svc.setStock(m.target, !!m.on);
         } catch (e) { log('page message: ' + e.message); }
     });
     /* the whole picture first: who is running, every layer and its pixels as the display has them */
-    ws.send({ t: 'hello', centre: 'http://127.0.0.1:' + (PORT + 1) + '/', hudApp: HUD, centreApp: CENTRE, targets: svc.snapshot().targets, hudWindow: HUD_WINDOW, panelBottom: PANEL_BOTTOM });
+    ws.send({ t: 'hello', centre: 'http://127.0.0.1:' + (PORT + 1) + '/', hudApp: HUD, centreApp: CENTRE, targets: svc.snapshot().targets, hudWindow: HUD_WINDOW, panelBottom: PANEL_BOTTOM, guides: STACK.GUIDES });
     ws.send(appsMsg());
-    svc.snapshot().layers.forEach((l) => { ws.send({ t: 'layer', layer: l }); const img = svc.image(l.id); if (img) ws.send(pixelsMsg(l.id, null, img)); });
+    svc.replay((name, a, b, c) => toPage(ws, name, a, b, c));
+    ws.send(Object.assign({ t: 'stats' }, svc.stats()));
     ws.send(Object.assign({ t: 'gate' }, gate));
 });
 
