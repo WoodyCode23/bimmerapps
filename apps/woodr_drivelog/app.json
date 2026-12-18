@@ -2,7 +2,7 @@
   "id": "woodr_drivelog",
   "title": "Drive Log",
   "description": "A second-by-second record of every drive (speed, revs, gear, temperatures, g, pedal, tyres) to line up with the dash cam's clips, and every sample during hard acceleration for timing a pull. Read-only.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "vendor": "custom",
   "loggingId": "OAAG",
   "iconGlyph": "live_data",

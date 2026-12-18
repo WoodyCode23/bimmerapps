@@ -2,7 +2,7 @@
   "id": "woodr_diag",
   "title": "Diagnostics",
   "description": "A read-only look at the car: which control units answer, the 12 V battery, tyres, live values and service records. It reads only: no clearing, no coding, nothing written to any control unit.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "vendor": "custom",
   "loggingId": "OAB2",
   "iconGlyph": "dtc_scanner",
