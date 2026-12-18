@@ -32,6 +32,7 @@ const { Waze } = require('./waze');
 const { Song } = require('./song');
 const { Smooth, barDirty, rowsOf, SEEN, MARKS, MARK_LABEL, MARKBAR, markAt, markStep, drawMark, GEAR, gearText, drawGear, coldZones, drawBar, barFill, drawSong, drawCard, CARD, PLACES } = require('./strip');
 const shared = require('./shared');
+const { RevFx } = require('./revfx');
 const fs = require('fs');
 const path = require('path');
 const hudlink = require('./kit/hudlink');
@@ -413,10 +414,18 @@ async function background(bg) {
     let barWant = null;          /* what the bar should show now: { test: rpm or null, flash }, or null for no bar */
     const smooth = new Smooth();
     let rateSaid = 0;
-    function hideBar() { if (barLayer && cr) { cr.drop(barLayer); } barLayer = 0; barKey = ''; barGeom = ''; barVisible = false; }
+    let revfx = null;            /* the bar drawn by the cluster itself (revfx.js); the picture below is the fallback */
+    const useFx = () => settings.get('barDraw') !== 'picture' && !(revfx && revfx.failed);
+    function hidePicture() { if (barLayer && cr) { cr.drop(barLayer); } barLayer = 0; barKey = ''; barGeom = ''; barVisible = false; }
+    function hideBar() { hidePicture(); if (revfx) revfx.hide(); }
     function showBar(rpm, blink) {
         /* the band with its numbers; where the song is shown as a line in the row above it, the band alone */
         const p = place(), g = p.barSlim && settings.get('song') !== false && settings.get('songLook') === 'line' ? p.barSlim : p.bar, geom = JSON.stringify(g);
+        if (useFx()) {
+            if (!revfx) revfx = new RevFx(cr, log, Canvas);
+            hidePicture();
+            if (revfx.show(g, rpm, zonesNow(), blink, Date.now())) return;
+        } else if (revfx) revfx.hide();
         if (geom !== barGeom) { hideBar(); barGeom = geom; }
         if (!barLayer) {
             barLayer = cr.image({ target: 'hud', klass: 'overlay', z: 7, x: g.x, y: g.y, w: g.w, h: g.h, iw: g.w, ih: g.h, fps: BAR_FPS, sampling: 'nearest' });
@@ -554,7 +563,9 @@ async function background(bg) {
             const d = car.data ? car.data() : car.live, now = Date.now();
             const rpm = d && typeof d.rpm === 'number' ? d.rpm : null;
             if (barWant.test === null && rpm === null) return;
-            showBar(barWant.test !== null ? barWant.test : smooth.at(rpm, now, zonesNow().shift), barWant.flash);
+            /* the shader bar takes the car's own value (the cluster moves it between reports); the picture takes the guess */
+            showBar(barWant.test !== null ? barWant.test : useFx() ? rpm : smooth.at(rpm, now, zonesNow().shift), barWant.flash);
+            if (revfx && revfx.n >= 200 && useFx() && now - rateSaid > 600000) { rateSaid = now; log.info('rev bar: the car reports engine speed every ' + Math.round(revfx.every) + ' ms; ' + revfx.sent + ' moves sent to the cluster, which draws them'); }
             if (smooth.n >= 200 && now - rateSaid > 600000) { rateSaid = now; log.info('rev bar: the car reports engine speed every ' + Math.round(smooth.every) + ' ms, drawn ' + BAR_FPS + ' times a second'); }
         } catch (e) { log.warn('rev bar: ' + e); }
     }, BAR_MS);

@@ -68,6 +68,24 @@ function drawBar(cv, w, h, fill, zones) {
     }
 }
 
+/**
+ * For the shader bar (revfx.js): the shapes over the band as one picture w x h, red channel the numbers 1 to 7,
+ * green the half-way ticks, nothing else. The shader gives them their colours as the bar passes them.
+ */
+function barMasks(w, h, Canvas) {
+    const b = band(w, h), xOf = (rpm) => rpm / RPM_FULL * b.span;
+    const nums = new Canvas(w, h), ticks = new Canvas(w, h), out = Buffer.alloc(w * h * 4);
+    if (b.tall) {
+        for (let n = 1; n * 500 < RPM_FULL; n++) {
+            const x = xOf(n * 500);
+            if (n % 2) ticks.fillRect(Math.round(x + b.lean), b.y0 - 4, 1, 3, '#ffffff');
+            else nums.text(String(n / 2), x + b.lean + 1, NUM, NUM, '#ffffff', { font: 'bold', align: 'center', literal: true });
+        }
+    }
+    for (let i = 0; i < w * h; i++) { out[i * 4] = nums.d[i * 4 + 3]; out[i * 4 + 1] = ticks.d[i * 4 + 3]; out[i * 4 + 3] = 255; }
+    return out;
+}
+
 /** the part of the bar's picture that can differ between two fills: the columns between them, with room for the
  * lean, the bright leading edge and a number changing colour as it is passed. Only this goes to the display. */
 function barDirty(w, h, was, now) {
@@ -253,4 +271,4 @@ function drawMark(cv, w, h, at, note, kind) {
     for (let i = 0; i < MARKS.length; i++) cv.roundRect(Math.round(x0 + i * gap - 3), 50, 6, 4, 2, i === at ? ACCENT : '#3a3d47');
 }
 
-module.exports = { Smooth: Smooth, barDirty: barDirty, rowsOf: rowsOf, SEEN: SEEN, drawIcon: drawIcon, MARKS: MARKS, MARK_LABEL: MARK_LABEL, MARKBAR: MARKBAR, markAt: markAt, markStep: markStep, drawMark: drawMark, GEAR: GEAR, gearText: gearText, drawGear: drawGear, coldZones: coldZones, drawCard: drawCard, CARD: CARD, COVER: COVER, drawBar: drawBar, barFill: barFill, drawSong: drawSong, PLACES: PLACES, RPM_FULL: RPM_FULL, WHITE: WHITE, OFF: OFF, ACCENT: ACCENT };
+module.exports = { band: band, barMasks: barMasks, Smooth: Smooth, barDirty: barDirty, rowsOf: rowsOf, SEEN: SEEN, drawIcon: drawIcon, MARKS: MARKS, MARK_LABEL: MARK_LABEL, MARKBAR: MARKBAR, markAt: markAt, markStep: markStep, drawMark: drawMark, GEAR: GEAR, gearText: gearText, drawGear: drawGear, coldZones: coldZones, drawCard: drawCard, CARD: CARD, COVER: COVER, drawBar: drawBar, barFill: barFill, drawSong: drawSong, PLACES: PLACES, RPM_FULL: RPM_FULL, WHITE: WHITE, OFF: OFF, ACCENT: ACCENT };

@@ -2,7 +2,7 @@
   "id": "woodr_hud",
   "title": "HUD",
   "description": "A menu on the head-up display worked from the steering wheel: every app's switches and choices in one roller, and a press changes one while the menu stays open. A rev bar across the top of the display that changes colour and blinks at the shift point, and the song CarPlay is playing with its time left. Read-only: signals in, pixels out.",
-  "version": "0.9.8",
+  "version": "0.10.0",
   "vendor": "custom",
   "loggingId": "OAAE",
   "iconGlyph": "live_data",
@@ -71,6 +71,23 @@
       "type": "bool",
       "default": true,
       "hudLabel": "Rev bar"
+    },
+    {
+      "key": "barDraw",
+      "label": "Rev bar drawn by",
+      "hudLabel": "Rev bar drawn by",
+      "type": "choice",
+      "options": [
+        [
+          "cluster",
+          "The cluster itself (smooth)"
+        ],
+        [
+          "picture",
+          "Pictures from this app (older)"
+        ]
+      ],
+      "default": "cluster"
     },
     {
       "key": "coldBar",
