@@ -18,6 +18,10 @@
  *       marks the clip that holds this moment and the one after it. A highlight is never removed to make room,
  *       on the car or on the stick; it goes from the car once it is on a stick (listed there in highlights.jsonl).
  *
+ * PHONE  "Send clips to my phone" opens, for 10 minutes, a page for an iPhone on the car's own Wi-Fi (wireless CarPlay):
+ *       a code on this screen, then the clips from the car and the stick, each rewrapped to MP4 for the phone. See
+ *       phone.js, rewrap.js and docs/dashcam-phone.md. It reads clips and writes nothing to them.
+ *
  * Every command goes to BMW's camera / video services (the same calls BMW's Drive Recorder makes); none to a
  * control unit. Off until "Allow camera commands" is on in the settings.
  */
@@ -28,7 +32,8 @@ const G = require('./kit/gauges');
 const { withAlpha } = require('./kit/canvas');
 const { Recorder } = require('./recorder');
 const shared = require('./shared');
-const { Usb } = require('./usb');
+const { Usb, FOLDER: USB_FOLDER } = require('./usb');
+const { Phone } = require('./phone');
 const runlogs = require('./runlogs');
 
 const W = 1600, H = 520;
@@ -220,8 +225,31 @@ async function background(bg) {
         catch (e) { st.usbNote = 'test failed: ' + String(e && e.message || e); log.warn('usb test: ' + st.usbNote); }
     }
 
-    process.on('exit', () => { clearInterval(loopTimer); clearInterval(usbTimer); clearInterval(keepTimer); clearInterval(hlTimer); rec.stop(); usb.stop(); });
-    return { rec: rec, st: st, save: save, allowed: allowed, usb: usb, usbTest: usbTest, keep: keep, highlight: highlight, hl: hl };
+    /* ---- the phone page: opened by the button, the settings switch, or both; it closes by itself ---- */
+    const phone = new Phone({
+        log: log,
+        tmpDir: path.join(shared.DIR, 'dashcam.phone'),                    /* RAM (tmpfs): never the car's flash */
+        roots: () => {
+            const r = [{ id: 'car', dir: KEPT }, { id: 'car', dir: CLIPS }];
+            if (usb.device) r.push({ id: 'usb', dir: path.join(usb.device.mount, USB_FOLDER) });
+            return r;
+        },
+        highlights: () => { const h = {}; hl.list.forEach((x) => { h[x.name] = true; }); const u = usb.highlights(); Object.keys(u).forEach((k) => { h[k] = true; }); return h; },
+    });
+    function openPhone() {
+        shared.write('dashcam.phone.json', { open: true });               /* makes the shared folder (right mode) before the rewrap folder goes in it */
+        return phone.start().catch((e) => log.warn('phone: ' + e));
+    }
+    function closePhone() { phone.dismiss(); shared.write('dashcam.phone.json', { open: false }); }
+    phone.on('change', () => { if (phone.state !== 'open') shared.write('dashcam.phone.json', { open: false }); });
+    /* the settings switch is a button for the screen that has none: it turns itself off again (as 'Clear kept clips' does) */
+    const phoneTimer = setInterval(() => {
+        try { if (settings.get('phone') === true) { settings.set('phone', false); if (phone.state === 'open') closePhone(); else openPhone(); } } catch (e) { log.warn('phone: ' + e); }
+    }, 1000);
+    if (phoneTimer.unref) phoneTimer.unref();
+
+    process.on('exit', () => { clearInterval(phoneTimer); try { phone.stop(); } catch (e) { /* leaving */ } clearInterval(loopTimer); clearInterval(usbTimer); clearInterval(keepTimer); clearInterval(hlTimer); rec.stop(); usb.stop(); });
+    return { rec: rec, st: st, save: save, allowed: allowed, usb: usb, usbTest: usbTest, keep: keep, highlight: highlight, hl: hl, phone: phone, openPhone: openPhone, closePhone: closePhone };
 }
 
 mgu.run({
@@ -229,7 +257,7 @@ mgu.run({
     async start(ctx) {
         const { ui, settings } = ctx;
         const bgm = ctx.background || await background(ctx);
-        const { rec, st, usb } = bgm;
+        const { rec, st, usb, phone } = bgm;
         rec.on('change', () => render().catch(() => {}));
         usb.on('change', () => render().catch(() => {}));
 
@@ -237,6 +265,28 @@ mgu.run({
             cv.roundRect(x, y, w, 52, 12, on ? withAlpha('#e1001a', 0.6) : withAlpha(t.text, 0.12));
             cv.text(label, x + w / 2, y + 34, 20, t.text, { font: 'bold', align: 'center' });
             if (cv.own) cv.target(x, y, w, 52, fn, key, 12);
+        }
+
+        /* the phone page: what to open, the code, and how long it stays open (the address is the one actually bound) */
+        function drawPhone(cv, t) {
+            const p = bgm.phone, lit = { literal: true };
+            G.panel(cv, t, 804, 44, 772, 468, 'Send clips to my phone');
+            if (p.state === 'open') {
+                cv.text('On your iPhone (on the car\'s Wi-Fi by wireless CarPlay), open:', 828, 108, 20, t.dim);
+                cv.text(p.url.replace(/\/$/, ''), 828, 160, 40, t.text, Object.assign({ font: 'bold' }, lit));
+                cv.text('Then type the code:', 828, 226, 20, t.dim);
+                cv.text(p.code, 828, 300, 78, '#ffd34d', Object.assign({ font: 'bold' }, lit));
+                const left = p.left();
+                cv.text('Open for ' + Math.floor(left / 60) + ' min ' + (left % 60) + ' s (longer while a clip is being sent)', 828, 346, 20, t.dim);
+                if (p.note) cv.text(p.note.slice(0, 74), 828, 376, 18, '#ffd34d', lit);
+                cv.text('Plain http on the car\'s own Wi-Fi. The page only reads clips.', 828, 406, 18, t.dim);
+                button(cv, t, 828, 436, 360, 'Close the page', false, 'phoneclose', () => { bgm.closePhone(); return render(); });
+            } else {
+                const msg = p.state === 'starting' ? 'Getting ready...' : p.state === 'closed' ? 'Closed after wrong codes. Open it again from here.' : p.state === 'timeout' ? 'The page closed (time ran out).' : (p.note || 'The page is not open');
+                for (let i = 0; i < 3 && msg.length > i * 66; i++) cv.text(msg.slice(i * 66, i * 66 + 66), 828, 120 + i * 30, 22, p.state === 'failed' ? t.warn : t.text, lit);
+                button(cv, t, 828, 436, 360, p.state === 'starting' ? 'Please wait' : 'Try again', false, 'phoneopen', () => { if (p.state !== 'starting') bgm.openPhone(); return render(); });
+                button(cv, t, 1200, 436, 352, 'Back', false, 'phoneback', () => { bgm.closePhone(); return render(); });
+            }
         }
 
         async function render() {
@@ -259,13 +309,15 @@ mgu.run({
                 cv.text(ts + '  ' + e.what.slice(0, 64), 48, 276 + i * 30, 18, i === 0 ? t.text : t.dim);
             });
 
-            /* right: actions and clips */
+            /* right: actions and clips, or the phone page's address and code while it is open */
+            if (bgm.phone.state !== 'off') drawPhone(cv, t); else {
             G.panel(cv, t, 804, 44, 772, 468, 'Dashcam');
             const ok = bgm.allowed();
             const hlFresh = st.hlNote && Date.now() - (st.hlNoteAt || 0) < 6000;
             button(cv, t, 828, 96, 360, hlFresh ? st.hlNote.slice(0, 26) : 'Highlight this clip' + (bgm.hl.list.length ? '  (' + bgm.hl.list.length + ')' : ''), hlFresh, 'highlight', () => { bgm.highlight('app'); return render(); });
             button(cv, t, 1200, 96, 352, 'Save 10+10 s (test)', false, 'saveA', () => { bgm.save(10, 10, true); return render(); });
-            button(cv, t, 828, 160, 724, 'Loop: ' + (st.loop ? 'ON  (' + ((Number(settings.get('past')) || 20) + (Number(settings.get('future')) || 20)) + ' s clips)' : 'off'), st.loop, 'loop',
+            button(cv, t, 1200, 160, 352, 'Send clips to my phone', false, 'phone', () => { bgm.openPhone(); return render(); });
+            button(cv, t, 828, 160, 360, 'Loop: ' + (st.loop ? 'ON  (' + ((Number(settings.get('past')) || 20) + (Number(settings.get('future')) || 20)) + ' s clips)' : 'off'), st.loop, 'loop',
                 () => { const on = !st.loop; settings.set('loop', on); ctx.log.info('loop ' + (on ? 'ON' : 'off')); return render(); });
             /* the USB stick */
             const d = usb.device, usbSet = settings.get('usb') === true;
@@ -293,10 +345,13 @@ mgu.run({
                     : 'Kept on the car: ' + kr.count + ' clips' + (kr.pinned ? ' (' + kr.pinned + ' highlights)' : '') + ', ' + (kr.bytes / 1073741824).toFixed(1) + ' of ' + kr.capGb + ' GB, about ' + Math.round(kr.bytes / CLIP_BYTES_PER_MIN) + ' min' + (kr.note ? '  (' + kr.note.slice(0, 30) + ')' : '');
             const fresh = bgm.keep.note && Date.now() - (bgm.keep.noteAt || 0) < 15000;
             cv.text((fresh ? bgm.keep.note : keptLine).slice(0, 78), 828, 494, 18, fresh ? '#ffd34d' : kr && kr.on ? '#2fd27a' : t.dim, { font: 'bold' });
+            }
             G.frame(cv, t, ['Dashcam'], 0, []);
             await ui.image('MAIN_GFX', cv);
         }
 
+        phone.on('change', () => render().catch(() => {}));
+        ui.onClick('BTN_PAGE', () => { if (bgm.phone.state === 'open') bgm.closePhone(); else bgm.openPhone(); return render(); });
         ui.onClick('BTN_ACTION', () => { bgm.highlight('app'); return render(); });
         settings.onChange(() => render().catch(() => {}));
         ctx.loop('MAIN', 1, render);
