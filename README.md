@@ -6,7 +6,7 @@ Apps for a 2022 BMW G80 M3 (iDrive 7 / MGU), installed over Wi-Fi from the
 | App | What it does |
 |---|---|
 | `woodr_launch` | Launch: a drag-strip style timer with a countdown tree, a full timeslip, a history, and a data log of every run (speed, revs, gear, pull, an estimate of wheelspin). Shows on the centre screen, the head-up display and the instrument cluster, with a whole-cluster view. Read-only. Closed courses and private land only |
-| `woodr_dashcam` | Dashcam: the car's own drive recorder as a loop dash cam, clips kept on the car and copied to a USB stick, highlights that are never removed to make room |
+| `woodr_dashcam` | Dashcam: the car's own drive recorder as a loop dash cam, clips kept on the car and copied to a USB stick, highlights that are never removed to make room, and a code-protected page to send clips to an iPhone on wireless CarPlay (see [docs/dashcam-phone.md](docs/dashcam-phone.md)) |
 | `woodr_hud` | HUD: a menu on the head-up display worked from the steering wheel, a rev bar with a shift point, and the song that is playing |
 | `woodr_diag` | Diagnostics: fault memory and live values, read-only |
 | `woodr_link` | Link: the car on your own Tailscale network, locked down, with SSH from your own devices when you turn it on |

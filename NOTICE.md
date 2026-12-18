@@ -32,7 +32,14 @@ author gave it:
 | Files derived from the upstream Redline app (they say so in their header) | cauliflowermossgrape | MPL-2.0 |
 | `qrcode.js` | Kazuhiko Arase | MIT |
 | `web/studio/vendor/mp4-muxer.js` | Vanilagy, [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) 5.2.2, unchanged | MIT |
+| `apps/woodr_dashcam/ts_remux.js` and `h264_cavlc.js` (the MPEG-TS to MP4 rewrapper), unchanged apart from a header | chyiz, [idrive7-dashcam-sender](https://github.com/chyiz/idrive7-dashcam-sender), commit e9353b1 | GPL-3.0-only (see below) |
 | `jpeg_decoder.js` | the jpeg-js authors, from Mozilla's pdf.js | Apache-2.0 / BSD-3-Clause (see the file's header) |
+
+**The Dashcam app is GPL-3.0, not "or later".** The rewrapper above is licensed "GPL-3.0-only" by its author (its
+LICENSE, README and package.json say so; the two files carry no header of their own). The "or later" in this
+repository's own licence cannot apply to a work that contains them, so `apps/woodr_dashcam` as distributed is under
+GPL-3.0 only. Our own files in that folder remain GPL-3.0-or-later by themselves; the combination is GPL-3.0.
+The app's description says so too.
 
 A file that carries its own licence header keeps that licence, whatever folder it is in.
 
