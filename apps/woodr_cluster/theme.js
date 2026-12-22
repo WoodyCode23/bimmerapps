@@ -187,7 +187,7 @@ class Needle {
         const now = this.clock(), to = angleOf(this.want, this.max), here = this.at();
         this.want = null;
         if (Math.abs(to - this.angle) < MIN_STEP_DEG) return;
-        const ms = Math.max(60, Math.min(250, now - this.lastSend + 20));
+        const ms = Math.round(Math.max(60, Math.min(250, now - this.lastSend + 20)));   /* whole ms: the renderer refuses a key time with a fraction */
         this.from = here; this.angle = to; this.since = now; this.ms = ms; this.lastSend = now;
         this.anim = this.cr.animate(this.ref, { property: 'rotate', anim: this.anim, keys: '0:' + here.toFixed(1) + ' ' + ms + ':' + to.toFixed(1) });
         this.sent++;

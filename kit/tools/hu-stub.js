@@ -382,17 +382,17 @@ function runLive(stage, dataDir) {
     // road speed come as measured on a G80 (2026-11): engine speed 9 to 14 a second, unevenly, road speed about 55
     const S = Object.assign({}, SCALE, (spec.config && spec.config.scaling) || {});
     const raw = (k, v) => Math.round((v - (S[k].offset || 0)) / S[k].factor);
-    let manual = null;
+    let manual = null, pausedUntil = 0;
     const carRates = !!process.env.EMU_CAR_RATES;
     const feedRpm = (v) => hu.feed('de.bmw.infotainment.vehicle.CDS', 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: raw('rpm', v.rpm) });
     const feedSpeed = (v) => hu.feed('de.bmw.infotainment.vehicle.Vehicle2', 'statusCarSpeed2', { speedVehicleCentreOfGravity: raw('speed', v.speed) });
     if (carRates) {
-        const every = (min, max, fn) => { const go = () => { if (manual) fn(manual); setTimeout(go, min + Math.random() * (max - min)); }; go(); };
+        const every = (min, max, fn) => { const go = () => { if (manual && Date.now() >= pausedUntil) fn(manual); setTimeout(go, min + Math.random() * (max - min)); }; go(); };
         every(71, 111, feedRpm); every(14, 21, feedSpeed);
     }
     setInterval(() => {
         const v = manual;
-        if (!v) return;
+        if (!v || Date.now() < pausedUntil) return;
         const gear = v.gear === 'P' || v.gear === 'N' ? 'N_OR_P' : v.gear === 'R' ? 'R' : 'G' + String(v.gear).replace(/^D/, '');
         if (!carRates) { feedRpm(v); feedSpeed(v); }
         hu.feed('de.bmw.infotainment.vehicle.CDS2', 'statusLongitudinalAccelerationMassCenter', { longitudinalAccelerationCentreOfGravity: raw('accel', v.gLong * 9.80665) });
@@ -404,6 +404,7 @@ function runLive(stage, dataDir) {
 
     process.on('message', (m) => {
         if (m.t === 'set') settings.set(m.k, m.v);
+        else if (m.t === 'sigpause') pausedUntil = Date.now() + m.ms;
         else if (m.t === 'sig') {
             manual = m.mode === 'manual' ? m.v : null;
             const want = m.mode === 'manual' ? 'auto' : 'on';

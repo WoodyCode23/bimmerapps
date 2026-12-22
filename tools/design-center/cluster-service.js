@@ -36,6 +36,7 @@ const CLASSES = ['ambient', 'content', 'overlay', 'alert'];
 const NUM = ['z', 'x', 'y', 'w', 'h', 'opacity', 'rotate', 'sx', 'sy', 'px', 'py', 'fps'];
 const FLAGS = ['visible', 'exclusive', 'yield'];
 const DEFAULTS = { class: 'content', z: 0, visible: 1, opacity: 1, rotate: 0, sx: 1, sy: 1, exclusive: 0, yield: 1, sampling: 'nearest', fps: 0 };
+const LINGER_MS = 3000;       /* a target kept on the display this long after its last layer went */
 const LOOP_MS = 20;
 const BURST = 1.5;           /* a layer's write tokens: fps a second, at most this many saved (absorbs timing jitter, keeps the rate) */
 const NOT_YET = 'not in the Design Center yet';
@@ -62,6 +63,8 @@ class ClusterService extends EventEmitter {
         this.clients = new Set();
         this.seq = 0; this.animSeq = 0;
         this.away = false; this.awayTimer = null;  /* the display service gone (restart) */
+        this.cond = null; this.map = {}; this.load = null;   /* the car's conditions (setConditions) */
+        this.blanked = {};                         /* target -> true: nothing of it reaches the glass, nobody is told */
         this.stock = {};                           /* target -> true while the stock HMI holds it (setStock) */
         this.spent = [];                           /* [time, bytes] written in the last second (the budget) */
         this.lastStats = { at: 0, clients: [], upload: 0, budgetKBs: this.budgetKBs };
@@ -82,7 +85,7 @@ class ClusterService extends EventEmitter {
     }
 
     close() {
-        clearInterval(this.timer); clearInterval(this.statTimer); clearTimeout(this.awayTimer);
+        clearInterval(this.timer); clearInterval(this.statTimer); clearTimeout(this.awayTimer); Object.keys(this.map).forEach((t) => clearTimeout(this.map[t].timer));
         this.clients.forEach((c) => c.sock.destroy());
         return new Promise((r) => (this.server ? this.server.close(() => r()) : r()));
     }
@@ -141,6 +144,32 @@ class ClusterService extends EventEmitter {
         this.emit('target', target, held ? 'waiting' : this._targetState(target));
     }
 
+    /**
+     * The car's conditions, or null: { appear() -> ms from a target first asked for until it is on the display,
+     * dropAfter, dropFor (ms; an old renderer drops a target that long after it appears, for that long; 0: never),
+     * load { bytes, every }: the Waze map's writes, which share the budget with everyone's, say(what, text) }
+     */
+    setConditions(c) {
+        Object.keys(this.map).forEach((t) => clearTimeout(this.map[t].timer));
+        this.cond = c; this.map = {};
+        this.load = c && c.load ? { every: c.load.every, bytes: c.load.bytes, next: Date.now(), dirty: false, lastAt: 0 } : null;
+        this._restate();
+    }
+    /** the target's own place on the display: '' when it is up, else why not. Starts what has to happen next. */
+    _mapping(t, wanted) {
+        const c = this.cond;
+        if (!c) return '';
+        const m = this.map[t] = this.map[t] || { s: 'idle', timer: null, left: 0 };
+        const go = (s, ms, then) => { clearTimeout(m.timer); m.s = s; m.timer = ms ? setTimeout(() => { then(); this._restate(); }, ms) : null; };
+        const up = () => go('up', c.dropAfter, () => { c.say('drop', t + ': the old renderer drops every layer for ' + c.dropFor / 1000 + ' s'); go('lost', c.dropFor, up); });
+        if (this.away) { go('idle', 0); m.left = 0; return ''; }
+        if (!wanted) { if (m.s === 'up') m.left = Date.now(); if (m.s !== 'idle') go('idle', 0); return ''; }
+        if (m.s === 'idle') { if (Date.now() - m.left < LINGER_MS) up(); else go('acquiring', Math.max(1, c.appear()), up); }
+        return m.s === 'up' ? '' : m.s === 'lost' ? 'the slot table reports the scene unmapped' : 'target acquiring';
+    }
+    /** nothing of the target reaches the glass, while every app is still told its layers are shown (seen on the car) */
+    blank(target, on) { if (!!this.blanked[target] === !!on) return; this.blanked[target] = !!on; this.emit('blank', { target: target, on: !!on }); }
+
     /** the display goes away for `ms` (the cluster restarting, as under a theme too heavy for it) and comes back with
      *  every layer. The renderer's loss guard (one app back at a time, quarantine) is not played here. */
     restart(ms) {
@@ -183,7 +212,7 @@ class ClusterService extends EventEmitter {
             const rate = (k) => Math.round((t[k] - prev.t[k]) / dt);
             const avg = (k) => Math.round((t[k] - base10[k]) / d10);
             up += rate('up');
-            out.push({ name: c.name, msgsPerS: rate('msgs'), bytesPerS: rate('bytes'), pixelBytesPerS: rate('pixels'), uploadBytesPerS: rate('up'),
+            out.push({ name: c.name, held: c.held.n, heldMaxMs: c.held.max, msgsPerS: rate('msgs'), bytesPerS: rate('bytes'), pixelBytesPerS: rate('pixels'), uploadBytesPerS: rate('up'),
                 avg10: { msgsPerS: avg('msgs'), bytesPerS: avg('bytes'), pixelBytesPerS: avg('pixels'), uploadBytesPerS: avg('up') }, total: t });
         });
         this.lastStats = { at: now, clients: out, upload: up, budgetKBs: this.budgetKBs };
@@ -195,7 +224,7 @@ class ClusterService extends EventEmitter {
     /* ---------------- one client ---------------- */
 
     _client(sock) {
-        const c = { sock, name: '', buf: Buffer.alloc(0), refs: new Map(), other: new Map(), refused: new Set(), since: Date.now(), hist: [], cnt: { msgs: 0, bytes: 0, pixels: 0, up: 0 } };
+        const c = { sock, name: '', buf: Buffer.alloc(0), refs: new Map(), other: new Map(), refused: new Set(), since: Date.now(), hist: [], held: { n: 0, max: 0 }, cnt: { msgs: 0, bytes: 0, pixels: 0, up: 0 } };
         c.name = this._unique('app');               /* until its hello names it */
         this.clients.add(c);
         sock.on('data', (d) => { try { this._data(c, d); } catch (e) { this.emit('warn', 'client ' + c.name + ': ' + e.message); sock.destroy(); } });
@@ -704,14 +733,28 @@ class ClusterService extends EventEmitter {
         this.spent = this.spent.filter((s) => now - s[0] < 1000);
         let used = this.spent.reduce((a, s) => a + s[1], 0);
         const budget = this.budgetKBs ? this.budgetKBs * 1000 : Infinity;
-        const due = Array.from(this.layers.values()).concat(Array.from(this.assets.values())).filter((l) => l.dirty && l.have).sort((a, b) => a.lastAt - b.lastAt);
+        const due = Array.from(this.layers.values()).concat(Array.from(this.assets.values())).filter((l) => l.dirty && l.have);
+        const map = this.load;
+        if (map) { if (now >= map.next) { map.next = Math.max(map.next + map.every, now); map.dirty = true; } if (map.dirty) due.push(map); }
+        due.sort((a, b) => a.lastAt - b.lastAt);
+        let full = false;
         for (const l of due) {
+            if (l === map) {
+                if (full || (used + l.bytes > budget && used > 0)) { full = true; continue; }
+                l.dirty = false; l.lastAt = now; used += l.bytes; this.spent.push([now, l.bytes]);
+                continue;
+            }
             if (l.fps > 0) {
                 l.tokens = Math.min(BURST, l.tokens + (now - l.tokAt) * l.fps / 1000); l.tokAt = now;
                 if (l.tokens < 1) continue;
             }
             const d = l.dirty, r = { x: d.x, y: d.y, w: d.x2 - d.x, h: d.y2 - d.y }, bpp = l.bpp, bytes = r.w * r.h * bpp;
-            if (used + bytes > budget && used > 0) break;           /* the rest waits for the budget (one write always goes) */
+            if (full || (used + bytes > budget && used > 0)) {      /* the rest waits for the budget (one write always goes) */
+                full = true;
+                if (!l.held) { l.held = now; if (l.owner) l.owner.held.n++; }
+                continue;
+            }
+            if (l.held) { if (l.owner) l.owner.held.max = Math.max(l.owner.held.max, now - l.held); l.held = 0; }
             const whole = r.w === l.iw && r.h === l.ih;
             let px;
             if (whole) px = Buffer.from(l.image);
@@ -733,7 +776,8 @@ class ClusterService extends EventEmitter {
 
     /** every layer's state from its fields, the stock HMI and exclusive layers above it; tells clients what changed */
     _restate(announce, changedId) {
-        const all = Array.from(this.layers.values());
+        const all = Array.from(this.layers.values()), off = {};
+        Object.keys(this.targets).forEach((t) => { off[t] = this._mapping(t, all.some((l) => l.target === t && l.visible && l.have && !l.err)); });
         all.forEach((l) => {
             let s, reason = '';
             /* an effect layer is ready once what it samples has pixels; a text layer once its font's atlas has */
@@ -744,6 +788,7 @@ class ClusterService extends EventEmitter {
             else if (this.away) { s = 'waiting'; reason = 'the display service is away'; }
             else if (this.stock[l.target] && l.yield) { s = 'waiting'; reason = 'the stock HMI shows a pop-up'; }
             else if (!l.have) s = 'stalled';
+            else if (off[l.target]) { s = 'waiting'; reason = off[l.target]; }
             else {
                 const above = all.filter((o) => o !== l && o.target === l.target && o.exclusive && o.visible && o.have && !o.err && above_(o, l) && !(this.stock[o.target] && o.yield));
                 s = above.length ? 'suspended' : 'shown';

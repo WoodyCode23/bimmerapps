@@ -548,6 +548,8 @@ function onPage(ws, m) {
     case 'set': toChild({ t: 'set', k: String(m.k), v: m.v }); break;
     // any vehicle signal as the car would send it (the Design Center's steering wheel): handed to the app's stub
     case 'feed': if (typeof m.iface === 'string' && typeof m.field === 'string') toChild({ t: 'feed', iface: m.iface, field: m.field, value: m.value }); break;
+    // the car's signals stop for a while: nothing is fed to the app (the Design Center's bad connection)
+    case 'sigpause': toChild({ t: 'sigpause', ms: Math.max(0, Math.min(60000, Number(m.ms) || 0)) }); break;
     case 'sig':
         Sig.mode = m.mode === 'manual' ? 'manual' : 'demo';
         if (m.v && typeof m.v === 'object') {

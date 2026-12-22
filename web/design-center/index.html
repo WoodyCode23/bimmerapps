@@ -38,6 +38,9 @@ button:active, button.on { border-color: var(--accent); }
 #fxbanner { background: #3a1018; color: #ff8a9a; border-bottom: 1px solid var(--accent); padding: 6px 14px; font-size: 13px; }
 .note { font-size: 11px; margin: 2px 0; white-space: pre-wrap; word-break: break-word; }
 .note.error { color: #ff8a9a; } .note.warn { color: var(--warn); }
+  .wheel.three { grid-template-columns: repeat(3, 1fr); } .wheel.three button { padding: 7px 4px; font-size: 13px; }
+#events { max-height: 150px; overflow: auto; }
+table.costs td.long { text-align: left; }
 table.costs { width: 100%; border-collapse: collapse; font-size: 11px; }
 table.costs th { text-align: right; color: var(--dim); font-weight: normal; padding: 1px 3px; } table.costs th:first-child, table.costs td.name { text-align: left; }
 table.costs td { text-align: right; padding: 1px 3px; font-variant-numeric: tabular-nums; } table.costs td.name { color: var(--text); max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
@@ -67,6 +70,15 @@ pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height
       <h3>DRIVE</h3>
       <div class="wheel" style="margin-bottom:8px"><button id="drive" title="One drive for the car's dials and both apps">Drive</button><button id="manual">Manual</button><button id="demo" title="Each app plays its own demo; the car's dials stand still">Apps' own demo</button></div>
       <div class="sig" id="sig"></div>
+    </section>
+    <section>
+      <h3>HOW THE CAR BEHAVES</h3>
+      <div class="wheel three"><button id="c_perfect" title="No lag, no faults">Perfect</button><button id="c_real" title="As measured, with the Waze map up">Real car</button><button id="c_bad" title="Every fault, often">Bad day</button></div>
+      <div class="sig" style="margin-top:8px"><label><span>Lag</span><input type="range" id="lag" min="0" max="400" step="5" value="0"><output id="lagout">0 ms</output></label></div>
+      <label class="chk"><input type="checkbox" id="old"> Old cluster-render: layers drop after 10 s, back after 30 s</label>
+      <div class="wheel three" style="margin-top:8px"><button id="do_popup">HUD pop-up</button><button id="do_blank">HUD blank</button><button id="do_gap">Signals stop</button></div>
+      <details id="figbox" class="small"><summary>The figures, and where they come from</summary><table class="costs" id="figures"></table></details>
+      <div id="events"></div>
     </section>
     <section>
       <h3>STEERING WHEEL</h3>

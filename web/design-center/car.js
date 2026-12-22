@@ -5,9 +5,9 @@
  * our own drawing: no BMW picture is in it. One layout only (the Comfort dials with the map); the others are not here.
  *
  * What the car does, as measured:
- *   - small layers are drawn over the stock dials, which stay up;
- *   - a layer the size of the whole panel makes the car take its own scene away (dials, map, messages). What shows
- *     through a see-through part of such a layer is black, not the dials. The bottom strip stays;
+ *   - layers are drawn over the stock dials, which stay up under them: what is gone is what a layer covers. Seen with
+ *     small layers, though the slot table called the stock scene unmapped (car session 2026-11-14, evening). For a
+ *     see-through layer the size of the panel it is assumed, not seen;
  *   - the car keeps PARK, the gear letter and the driver's belt lamp on top of everything;
  *   - a layer over the gear letter's window makes the car paint black boxes over the picture. They stay after the
  *     layer is gone, until the cluster redraws (opening a door did it);
@@ -15,7 +15,7 @@
  * Shared by the page and its tests (Node): everything but the draw functions is plain data in, data out. */
 (function (root) {
     'use strict';
-    var W = 1920, H = 720, STRIP_Y = 646;
+    var W = 1920, H = 720;
 
     /* the gear letter's window in the strip (ours reads P at x 1441-1488; the window is the other developers' figure) */
     var GEAR_WIN = { x: 1380, y: 656, w: 80, h: 64 };
@@ -38,13 +38,12 @@
         var px = l.px === undefined || l.px === null ? l.w / 2 : l.px, py = l.py === undefined || l.py === null ? l.h / 2 : l.py;
         return { x: l.x + px * (1 - sx), y: l.y + py * (1 - sy), w: l.w * sx, h: l.h * sy };
     }
-    /** what the shown panel layers make the car do: { stock: its dials are up, gear: its gear letter is covered } */
+    /** what the shown panel layers make the car do: { gear: its gear letter is covered } */
     function judge(layers) {
-        var r = { stock: true, gear: false };
+        var r = { gear: false };
         layers.forEach(function (l) {
             if (l.target !== 'panel' || !l.visible || l.state !== 'shown' || l.opacity === 0) return;
             var q = rectOf(l);
-            if (q.w >= W - 20 && q.h >= STRIP_Y - 6) r.stock = false;
             if (hits(q, GEAR_WIN)) r.gear = true;
         });
         return r;
@@ -115,10 +114,10 @@
         poly(g, [[960, 478], [976, 518], [960, 508], [944, 518]]); g.fillStyle = '#e6fbff'; g.fill();
     }
 
-    /** the car's own scene: under the layers, gone while a whole-panel layer is up (the strip stays) */
-    function drawStock(g, s, up) {
+    /** the car's own picture, under the layers */
+    function drawStock(g, s) {
         g.fillStyle = '#07080d'; g.fillRect(0, 0, W, H);
-        if (up) {
+        {
             drawMap(g, s);
             drawDial(g, MPH, s.speed / 1.609344, { foot: [697, 646], major: 20, minor: 10, size: 36, label: String,
                 field: [[745, 100], [700, 104], [540, 118], [440, 140], [330, 185], [240, 265], [205, 310], [203, 365], [240, 450], [290, 520], [335, 583], [593, 583], [510, 370], [512, 320], [560, 235], [640, 138], [738, 117]] });

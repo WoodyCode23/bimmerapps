@@ -17,6 +17,8 @@ function python() {
 
 /** start `node <args>` from the repository root; its output is kept in .out for a failure message */
 function start(args, env) {
+    /* the tests of drawing and protocol want a car that does nothing by itself; conditions.test.js asks for one that does */
+    if (/design-center\/server\.js$/.test(args[0]) && args.indexOf('--car') < 0) args = args.concat(['--car', 'perfect']);
     const ch = spawn(process.execPath, args, { cwd: ROOT, env: Object.assign({}, process.env, env || {}), stdio: ['ignore', 'pipe', 'pipe'] });
     ch.out = '';
     ch.stdout.on('data', (d) => { ch.out += d; });

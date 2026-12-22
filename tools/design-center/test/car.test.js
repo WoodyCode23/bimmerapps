@@ -12,13 +12,13 @@ const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw 
 
 (async () => {
     await check('the three layers tried on the car do here what they did there', () => {
-        eq(Car.judge([L({ x: 660, y: 260, w: 600, h: 200 })]), { stock: true, gear: false }, 'a card');
-        eq(Car.judge([L({ w: 1920, h: 646 })]), { stock: false, gear: false }, 'the panel down to y 646');
-        eq(Car.judge([L({ w: 1920, h: 720 })]), { stock: false, gear: true }, 'the whole panel');
+        eq(Car.judge([L({ x: 660, y: 260, w: 600, h: 200 })]), { gear: false }, 'a card');
+        eq(Car.judge([L({ w: 1920, h: 646 })]), { gear: false }, 'the panel down to y 646');
+        eq(Car.judge([L({ w: 1920, h: 720 })]), { gear: true }, 'the whole panel');
     });
     await check('hidden, waiting, see-through and HUD layers do nothing to the car; a scaled layer counts as drawn', () => {
-        eq(Car.judge([L({ w: 1920, h: 720, visible: 0 }), L({ w: 1920, h: 720, state: 'waiting' }), L({ w: 1920, h: 720, opacity: 0 }), L({ w: 1920, h: 720, target: 'hud' })]), { stock: true, gear: false });
-        eq(Car.judge([L({ w: 480, h: 180, sx: 4, sy: 4, px: 0, py: 0 })]), { stock: false, gear: true });
+        eq(Car.judge([L({ w: 1920, h: 720, visible: 0 }), L({ w: 1920, h: 720, state: 'waiting' }), L({ w: 1920, h: 720, opacity: 0 }), L({ w: 1920, h: 720, target: 'hud' })]), { gear: false });
+        eq(Car.judge([L({ w: 480, h: 180, sx: 4, sy: 4, px: 0, py: 0 })]), { gear: true });
     });
     await check('a dial passes through its marks and moves steadily between them', () => {
         [Car.MPH, Car.RPM].forEach((dial) => dial.forEach((m) => { const p = Car.at(dial, m[0]); eq([p.x, p.y, p.nx, p.ny].map(Math.round), m.slice(1)); }));

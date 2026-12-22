@@ -1,7 +1,7 @@
 'use strict';
 /* node tools/design-center/test/car_page.test.js
- * The car's own cluster on the page, in headless Edge, with one test client: the dials move with the values, a
- * whole-panel layer takes them away, covering the gear letter brings the black boxes, which stay until a door opens;
+ * The car's own cluster on the page, in headless Edge, with one test client: the dials move with the values and stay
+ * under a layer of any size, covering the gear letter brings the black boxes, which stay until a door opens;
  * a restart. Pictures in preview/design-center/car-*.png. Skipped where no Edge is installed. */
 const { ROOT, start, stop, check, done, edgePath, browser, path } = require('./helpers');
 const { ClusterRender } = require('../../../kit/runtime/cluster_render_client');
@@ -37,19 +37,16 @@ const solid = (r, g, b, a) => 'precision mediump float;\nvoid main(){ gl_FragCol
         await check('a small see-through layer: the dials stay under it', async () => {
             const ref = cr.effect({ target: 'panel', x: 1550, y: 100, w: 150, h: 100, fs: solid(0, 0, 1, 0.5) });
             await until(async () => (await px(1690, 105))[2] > 90, 5000, 'the layer');
-            if (!(await state()).stock) throw new Error('the dials went'); 
             cr.drop(ref);
         });
-        await check('the whole panel to y 646, see-through: black behind it, the strip and gear letter stay, no boxes', async () => {
+        await check('the whole panel to y 646, see-through: BMW\'s dials still show under it, no boxes', async () => {
             const ref = cr.effect({ target: 'panel', x: 0, y: 0, w: 1920, h: 646, fs: solid(0, 0, 1, 0.3) });
-            await until(async () => !(await state()).stock, 5000, 'the dials to go');
-            await wait(200);
+            await until(async () => (await px(960, 640))[2] > 60, 5000, 'the layer');
             const p = await px(1620, 143);
-            if (p[0] > 40) throw new Error('the pointer still shows: ' + p);
+            if (!(p[0] > 110 && p[0] > p[1] + 60)) throw new Error('the pointer does not show: ' + p);
             if ((await state()).boxes) throw new Error('boxes');
             await shot('panel646');
             cr.drop(ref);
-            await until(async () => (await state()).stock, 5000, 'the dials back');
         });
         await check('the gear letter covered: black boxes, still there after the layer, gone when a door opens', async () => {
             const ref = cr.effect({ target: 'panel', x: 0, y: 0, w: 1920, h: 720, fs: solid(0.2, 0.2, 0.6, 1) });
@@ -57,7 +54,7 @@ const solid = (r, g, b, a) => 'precision mediump float;\nvoid main(){ gl_FragCol
             await until(async () => { const p = await px(900, 330); return p[2] < 30; }, 3000, 'a black box drawn');
             await shot('boxes');
             cr.drop(ref);
-            await until(async () => (await state()).stock, 5000, 'the dials back');
+            await until(async () => (await b.ev('Object.keys(DcPage.layers()).length')) === 0, 5000, 'the layer gone');
             if (!(await state()).boxes) throw new Error('the boxes went by themselves');
             await b.ev('document.getElementById("door").click()'); await wait(200);
             if ((await state()).boxes) throw new Error('a door did not clear them');
@@ -68,7 +65,7 @@ const solid = (r, g, b, a) => 'precision mediump float;\nvoid main(){ gl_FragCol
             await until(async () => (await px(850, 350))[1] > 240, 5000, 'the layer');
             await b.ev('document.getElementById("restart").click()');
             await until(async () => (await state()).away && (await px(850, 350))[1] < 20, 3000, 'dark');
-            await until(async () => !(await state()).away && (await px(850, 350))[1] > 240, 15000, 'back');
+            await until(async () => !(await state()).away && (await px(850, 350))[1] > 240, 63000, 'back');
             if (seen.indexOf('waiting') < 0 || seen[seen.length - 1] !== 'shown') throw new Error('the app saw ' + seen);
         });
         const err = await b.ev('document.getElementById("err").textContent');

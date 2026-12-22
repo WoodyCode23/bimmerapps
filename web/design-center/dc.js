@@ -14,7 +14,7 @@
     bgRoad.onload = function () { dirty = true; };
     /* the car (car.js): its values as the drive or the panel gives them, and what its cluster is doing */
     var car = { rpm: 850, speed: 0, gear: 'P', belt: true, message: '', dist: 0, clock: '' };
-    var boxes = false, away = false, mask = true, stockUp = true, lastCar = 0;
+    var boxes = false, away = false, mask = true, blank = {}, lastCar = 0;
     var panes = { panel: new GL.Pane('panel', 1920, 720), hud: new GL.Pane('hud', 800, 480) };
     var noGL = !panes.panel.gl || !panes.hud.gl;
     var gl2 = !noGL && panes.panel.gl2;
@@ -80,6 +80,9 @@
         } else if (m.t === 'note') { notes.unshift(m); notes = notes.slice(0, 12); showErrors(); }
         else if (m.t === 'stats') showStats(m);
         else if (m.t === 'sim') { onSim(m); }
+        else if (m.t === 'cond') showCond(m);
+        else if (m.t === 'happened') { events.unshift(m); events = events.slice(0, 12); showEvents(); }
+        else if (m.t === 'blank') { blank[m.target] = m.on; dirty = true; }
         else if (m.t === 'cluster') { away = !!m.away; if (away) boxes = false; $('restart').disabled = away; dirty = true; }
         else if (m.t === 'gate') { $('gmenu').className = 'dot' + (m.menu ? ' on' : ''); $('groll').className = 'dot' + (m.roll ? ' on' : ''); }
     }
@@ -134,11 +137,10 @@
         var any = false;
         /* the cluster: the car's own scene, our layers over it (blended as asked), then what the car paints on top */
         var g = $('cluster').getContext('2d'), v = Car.judge(Object.keys(layers).map(function (k) { return layers[k].l; }));
-        stockUp = v.stock;
         if (v.gear && !boxes) { boxes = true; }
         carNote(v);
         g.clearRect(0, 0, 1920, 720);
-        Car.drawStock(bgCluster.getContext('2d'), car, stockUp);
+        Car.drawStock(bgCluster.getContext('2d'), car);
         if (away) { g.fillStyle = '#000'; g.fillRect(0, 0, 1920, 720); }
         else if (panes.panel.gl) { var r = panes.panel.draw(modelFor('panel', bgCluster, 0)); any = any || r.moving; g.drawImage(panes.panel.canvas, 0, 0); }
         if (!away) Car.drawOver(g, car, boxes);
@@ -149,7 +151,7 @@
         h.globalCompositeOperation = 'source-over'; h.globalAlpha = 1;
         h.clearRect(0, 0, 800, 480);
         if (bgRoad.complete && bgRoad.naturalWidth) h.drawImage(bgRoad, 0, 0);
-        if (panes.hud.gl && !away) {
+        if (panes.hud.gl && !away && !blank.hud) {
             var r2 = panes.hud.draw(modelFor('hud', null, 0)); any = any || r2.moving;
             h.globalCompositeOperation = 'lighter';
             h.globalAlpha = 0.15; h.drawImage(panes.hud.canvas, 0, 0);
@@ -159,6 +161,28 @@
         h.setLineDash([6, 6]); h.strokeStyle = 'rgba(255,255,255,0.25)'; h.strokeRect(w.x + 0.5, w.y + 0.5, w.w - 1, w.h - 1); h.setLineDash([]);
         moving = any;
     }
+
+    /* ---------------- how well the car behaves (conditions.js) ---------------- */
+    var condName = '', condOld = false, events = [];
+    function showCond(m) {
+        condName = m.name; condOld = m.old;
+        ['perfect', 'real', 'bad'].forEach(function (k) { $('c_' + k).className = k === m.name ? 'on' : ''; });
+        $('old').checked = m.old; $('old').disabled = m.name === 'perfect';
+        if (document.activeElement !== $('lag')) $('lag').value = m.lagMs;
+        $('lagout').textContent = m.lagMs + ' ms';
+        var t = $('figures'); t.textContent = '';
+        m.figures.forEach(function (f) {
+            var tr = document.createElement('tr');
+            [f.label, Array.isArray(f.v) ? f.v.join(' to ') : f.v || 'never', f.from].forEach(function (x, i) { var td = document.createElement('td'); td.textContent = x; if (!i) td.className = 'long'; if (i === 2 && x !== 'measured' && x !== 'reported') td.style.color = 'var(--warn)'; tr.appendChild(td); });
+            t.appendChild(tr);
+        });
+        $('figbox').hidden = m.name === 'perfect';
+    }
+    function showEvents() {
+        var box = $('events'); box.textContent = '';
+        events.forEach(function (e) { var d = document.createElement('div'); d.className = 'note'; d.textContent = new Date(e.at).toTimeString().slice(0, 8) + '  ' + e.text; box.appendChild(d); });
+    }
+    function setCond(name, old, lag) { var m = { t: 'cond', name: name, old: old }; if (lag !== undefined) m.lagMs = lag; send(m); }
 
     /* ---------------- the car's side ---------------- */
     function onSim(m) {
@@ -175,7 +199,7 @@
     }
     function carNote(v) {
         var s = away ? 'The cluster is restarting: dark, every layer waits.'
-            : (v.stock ? 'BMW\'s dials are up; your layers are drawn over them.' : 'A whole-panel layer is up: the car took its own dials away.')
+            : 'BMW\'s dials are under your layers.'
                 + (boxes ? (v.gear ? ' BLACK BOXES: a layer covers the gear letter.' : ' The black boxes stay until the cluster redraws: open a door.') : '');
         if ($('carnote').textContent !== s) { $('carnote').textContent = s; $('carnote').className = 'small' + (boxes || away ? ' bad' : ''); }
     }
@@ -186,12 +210,12 @@
         var t = $('costs'), rows = m.clients || [];
         t.textContent = '';
         var head = document.createElement('tr');
-        ['app', 'msgs/s', 'KB/s sent', 'pixel KB/s', 'KB total'].forEach(function (x) { var c = document.createElement('th'); c.textContent = x; head.appendChild(c); });
+        ['app', 'msgs/s', 'KB/s', 'pixel KB/s', 'held', 'longest ms'].forEach(function (x) { var c = document.createElement('th'); c.textContent = x; head.appendChild(c); });
         t.appendChild(head);
         rows.forEach(function (c) {
             var tr = document.createElement('tr'), busy = c.avg10.bytesPerS > 20000 || c.avg10.msgsPerS > 60;
             if (busy) tr.className = 'busy';
-            [c.name, c.msgsPerS, KB(c.bytesPerS), KB(c.pixelBytesPerS), KB(c.total.bytes)].forEach(function (x, i) {
+            [c.name, c.msgsPerS, KB(c.bytesPerS), KB(c.pixelBytesPerS), c.held || 0, c.heldMaxMs || 0].forEach(function (x, i) {
                 var td = document.createElement('td'); td.textContent = x; if (i === 0) td.className = 'name'; tr.appendChild(td);
             });
             t.appendChild(tr);
@@ -248,6 +272,12 @@
     var stockOn = false;
     $('stock').onclick = function () { stockOn = !stockOn; this.textContent = 'Stock pop-up on the HUD: ' + (stockOn ? 'on' : 'off'); this.className = stockOn ? 'on' : ''; send({ t: 'stock', target: 'hud', on: stockOn }); };
 
+    ['perfect', 'real', 'bad'].forEach(function (k) { $('c_' + k).onclick = function () { setCond(k, $('old').checked); }; });
+    $('old').onchange = function () { setCond(condName, this.checked, Number($('lag').value)); };
+    $('lag').oninput = function () { $('lagout').textContent = this.value + ' ms'; };
+    $('lag').onchange = function () { this.blur(); setCond(condName, condOld, Number(this.value)); };
+    ['popup', 'blank', 'gap'].forEach(function (k) { $('do_' + k).onclick = function () { send({ t: 'do', what: k }); }; });
+
     /* the car's own doings */
     $('door').onclick = function () { boxes = false; dirty = true; };
     $('restart').onclick = function () { send({ t: 'restart' }); };
@@ -265,5 +295,5 @@
     connect();
     requestAnimationFrame(draw);
     window.DcPage = { layers: function () { return layers; }, send: send, panes: panes, assets: function () { return assets; }, values: function () { return values; },
-        shaderErrors: function () { return shaderErrors; }, car: function () { return { stock: stockUp, boxes: boxes, away: away, v: car }; }, setMask: function (on) { mask = !!on; $('mask').checked = mask; dirty = true; }, setGuides: setGuides, gl2: gl2 };
+        shaderErrors: function () { return shaderErrors; }, car: function () { return { boxes: boxes, blank: !!blank.hud, cond: condName, away: away, v: car }; }, setMask: function (on) { mask = !!on; $('mask').checked = mask; dirty = true; }, setGuides: setGuides, gl2: gl2 };
 })();

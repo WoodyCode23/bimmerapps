@@ -16,8 +16,10 @@
  *                      'asset'|'value'|'font'|'cutout'|'note'|'stats', ...the event's fields}
  *                      binary: u32 id length | id (utf8) | u16 n | n x {u16 x, y, w, h} | pixels (RGBA, or R8 for an
  *                      r8 asset; n 0: whole)
+ *                      {t:'cond', name, old, lagMs, figures}  {t:'happened', at, what, text}  {t:'blank', target, on}
  *                      {t:'sim', mode, v}  the car's values, for its own dials   {t:'cluster', away}  (it restarts)
  *       from the page: {t:'sig', mode: 'drive'|'manual'|'demo', v}  (to both apps; drive: drive.js)   {t:'restart'}
+ *                      {t:'cond', name: 'perfect'|'real'|'bad', old, lagMs}   {t:'do', what: 'popup'|'blank'|'gap'}
  *                       {t:'wheel', b: 'menu'|'up'|'down'|'press'}  (to both apps)
  *                      {t:'stock', target, on}  (the stock HMI's pop-up takes the target)
  *                      {t:'shader', id, ok, log}  (the page compiled a layer's shader: its log when it did not)
@@ -34,6 +36,7 @@ if (typeof WebSocket === 'undefined') {
 const { ClusterService, TARGETS, own } = require('./cluster-service');
 const { accept } = require('./ws');
 const Drive = require('./drive');
+const { Conditions } = require('./conditions');
 const STACK = require('../../web/design-center/stack.js');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -42,6 +45,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i < 0 ? d : args[i + 1]; };
 const PORT = Number(opt('--port', 8090));
 const CENTRE = opt('--app', 'woodr_launch'), HUD = opt('--hud', 'woodr_hud');
+const CAR = opt('--car', 'real'), SEED = Number(opt('--seed', 0)) || Date.now() % 100000;   /* conditions.js */
 const NO_APPS = args.indexOf('--no-apps') >= 0;           /* the page and the stand-in only (tests, or apps run by hand) */
 const SHM = path.join(ROOT, 'preview', 'design-center', 'shm');
 const PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\woody-dc-' + process.pid : path.join(os.tmpdir(), 'woody-dc-' + process.pid + '.sock');
@@ -76,7 +80,7 @@ function toPage(ws, name, a, b, c) {
     else if (name === 'client' || name === 'warn') return;
     else ws.send(Object.assign({ t: name }, a));
 }
-['layer', 'drop', 'pixels', 'target', 'effect', 'uniform', 'bind', 'link', 'anim', 'stop', 'asset', 'value', 'font', 'cutout', 'note', 'stats', 'cluster'].forEach((name) => {
+['layer', 'drop', 'pixels', 'target', 'effect', 'uniform', 'bind', 'link', 'anim', 'stop', 'asset', 'value', 'font', 'cutout', 'note', 'stats', 'cluster', 'blank'].forEach((name) => {
     svc.on(name, (a, b, c) => pages.forEach((p) => toPage(p, name, a, b, c)));
 });
 svc.on('client', (name, s) => log('cluster client ' + name + ' ' + s));
@@ -114,21 +118,32 @@ function connectEmu(a) {
 const toApps = (m) => apps.forEach((a) => { if (a.ws && a.ws.readyState === 1) a.ws.send(JSON.stringify(m)); });
 
 /* ---------------- the car's values: the drive, or what the page's sliders say ---------------- */
-const RESTART_MS = 10000;                                 /* the real one takes 8 to 60 s */
 const sim = { mode: 'drive', t0: Date.now(), v: Drive.at(0) };
 const simMsg = () => ({ t: 'sim', mode: sim.mode, v: sim.v });
+const happened = [];                                      /* the last things that went wrong, for the page */
+const cond = new Conditions({
+    svc, seed: SEED,
+    gap: (ms) => { gapUntil = Date.now() + ms; toApps({ t: 'sigpause', ms }); },
+    say: (e) => { const m = Object.assign({ t: 'happened', at: Date.now() }, e); happened.push(m); if (happened.length > 40) happened.shift(); toPages(m); log('car: ' + e.text); },
+});
+let gapUntil = 0;
+/** the car's values to the apps, as late as the car's own way to an app makes them; the car's dials get them at once */
+function toAppsLate(m) {
+    const go = () => { if (Date.now() >= gapUntil) toApps(m); };
+    if (cond.v.lagMs) setTimeout(go, cond.v.lagMs); else go();
+}
 function setSim(m) {
     sim.mode = m.mode === 'manual' ? 'manual' : m.mode === 'drive' ? 'drive' : 'demo';
     if (sim.mode === 'drive') { sim.t0 = Date.now(); return; }
     /* the apps' own demos: nobody knows their values, so the car's dials stand still */
     sim.v = sim.mode === 'manual' ? m.v || {} : Object.assign(Drive.at(0), { rpm: 850, gear: 'P' });
-    toApps({ t: 'sig', mode: sim.mode, v: m.v || {} });
+    toAppsLate({ t: 'sig', mode: sim.mode, v: m.v || {} });
     toPages(simMsg());
 }
 setInterval(() => {
     if (sim.mode !== 'drive') return;
     sim.v = Drive.at((Date.now() - sim.t0) / 1000);
-    toApps({ t: 'sig', mode: 'manual', v: sim.v });
+    toAppsLate({ t: 'sig', mode: 'manual', v: sim.v });
     toPages(simMsg());
 }, 20).unref();
 
@@ -137,7 +152,7 @@ function feed(field, on, off, ms) {
     setTimeout(() => toApps({ t: 'feed', iface: WHEEL, field, value: off }), ms);
 }
 const WHEEL_DO = {
-    menu: () => feed('statusSpecialFunctionButton', { operationPushButtonSpecialFunction: 'TASTER_GEDRUECKT' }, { operationPushButtonSpecialFunction: 'KEINE_AKTION' }, 150),
+    menu: () => { cond.menuPressed(); feed('statusSpecialFunctionButton', { operationPushButtonSpecialFunction: 'TASTER_GEDRUECKT' }, { operationPushButtonSpecialFunction: 'KEINE_AKTION' }, 150); },
     up: () => feed('statusRotarySteps', { operationStepsKnurlSteeringWheel: 128 }, { operationStepsKnurlSteeringWheel: 127 }, 100),
     down: () => feed('statusRotarySteps', { operationStepsKnurlSteeringWheel: 126 }, { operationStepsKnurlSteeringWheel: 127 }, 100),
     press: () => feed('statusRotaryPress', { operationPushButtonKnurlSteeringWheel: 'RAENDELRAD_GEDRUECKT' }, { operationPushButtonKnurlSteeringWheel: 0 }, 150),
@@ -178,7 +193,11 @@ server.on('upgrade', (req, sock, head) => {
         try {
             if (m.t === 'shader' && typeof m.id === 'string') svc.shaderResult(m.id, !!m.ok, String(m.log || '').slice(0, 4000));
             else if (m.t === 'sig') setSim(m);
-            else if (m.t === 'restart') svc.restart(RESTART_MS);
+            else if (m.t === 'restart') cond.restart();
+            else if (m.t === 'cond') { cond.set(m.name, { old: m.old, lagMs: m.lagMs }); toPages(Object.assign({ t: 'cond' }, cond.state())); }
+            else if (m.t === 'do' && m.what === 'popup') cond.popup('the button here');
+            else if (m.t === 'do' && m.what === 'blank') cond.blank();
+            else if (m.t === 'do' && m.what === 'gap') cond.signalGap();
             else if (m.t === 'wheel' && WHEEL_DO[m.b]) WHEEL_DO[m.b]();
             else if (m.t === 'stock' && own(TARGETS, m.target)) svc.setStock(m.target, !!m.on);
         } catch (e) { log('page message: ' + e.message); }
@@ -191,6 +210,9 @@ server.on('upgrade', (req, sock, head) => {
     ws.send(Object.assign({ t: 'gate' }, gate));
     ws.send(simMsg());
     ws.send({ t: 'cluster', away: svc.away });
+    Object.keys(svc.blanked).forEach((t) => ws.send({ t: 'blank', target: t, on: svc.blanked[t] }));
+    ws.send(Object.assign({ t: 'cond' }, cond.state()));
+    happened.forEach((m) => ws.send(m));
 });
 
 function stopAll() { apps.forEach((a) => { try { if (process.platform === 'win32' && a.proc) execFileSync('taskkill', ['/pid', String(a.proc.pid), '/t', '/f'], { stdio: 'ignore' }); else if (a.proc) a.proc.kill(); } catch (e) { /* gone */ } }); }
@@ -205,6 +227,8 @@ svc.listen().then(() => {
     server.listen(PORT, '127.0.0.1', () => {
         log('http://127.0.0.1:' + PORT + '  (centre screen: ' + CENTRE + ', HUD: ' + HUD + ')');
         log('cluster renderer stand-in: ' + PIPE + '   (test cards: node tools/design-center/testcard.js ' + PIPE + ')');
+        cond.set(CAR);
+        log('the car: ' + cond.name + ' (--car perfect|real|bad), seed ' + SEED);
         if (!NO_APPS) apps.forEach(launch);
     });
 }).catch((e) => { log('cannot start: ' + e.message); process.exit(1); });

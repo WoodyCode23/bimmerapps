@@ -11,3 +11,4 @@ the Design Center needs in it. Each is small, changes nothing on the car, and is
 | `kit/tools/hu-stub.js` | IPC message `{t:'feed', ...}` calls `hu.feed(iface, field, value)` | The other half of the line above | yes |
 | `kit/runtime/renderd.js` | `isSocket` counts a Windows named pipe as a socket | A pipe has no `stat`; without this the app never connects to the emulator on Windows | yes |
 | `kit/tools/hu-stub.js` | With `EMU_CAR_RATES` set, manual signals come at the rates measured on a G80: engine speed 9 to 14 a second, unevenly, road speed about 55 | An app that looks smooth at an even 20 a second may not on the car | yes |
+| `kit/tools/emu.js`, `kit/tools/hu-stub.js` | A `sigpause` message (`ms`, at most 60000) stops the manual signals for that long | How an app looks when the car's signals stop |

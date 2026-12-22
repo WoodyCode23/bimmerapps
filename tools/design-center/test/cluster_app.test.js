@@ -36,7 +36,6 @@ const until = async (fn, ms, what) => { const end = Date.now() + (ms || 5000); w
             if (l.some((q) => q.target !== 'panel')) throw new Error('a layer off the panel');
             const hit = l.filter((q) => q.y + q.h > 646);
             if (hit.length) throw new Error('below y 646: ' + JSON.stringify(hit));
-            await until(async () => (await b.ev('DcPage.car().stock')) === false, 5000, 'the car to take its own dials away');
             if (await b.ev('DcPage.car().boxes')) throw new Error('black boxes: a layer covers the gear letter');
             const shaders = await b.ev('Object.keys(DcPage.layers()).length');
             if (!(shaders < 16)) throw new Error('too many layers');

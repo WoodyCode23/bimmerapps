@@ -39,18 +39,29 @@ times a second and road speed about 55, as measured on that car. It behaves as t
 
 | You do | The car does |
 |---|---|
-| draw a small layer | keeps its dials, your layer over them |
-| draw a layer the size of the panel | takes its dials, map and messages away: see-through parts show black. The strip stays |
+| draw a layer | keeps its dials under it. Seen with small layers; assumed for a see-through one the size of the panel |
 | cover the gear letter (x 1380-1460, y 656-720) | paints black boxes over the picture, and they stay until "Open a door" |
 | anything | draws PARK, the gear letter and the driver's belt lamp on top; the hood hides the top corners, the driver camera the top middle |
 
-"Cluster restarts" shows what a theme too heavy for the cluster causes: dark (10 s here, 8 to 60 s in a car), every
+"Cluster restarts" shows what a theme too heavy for the cluster causes: dark for 8 to 60 s, every
 layer waiting, then back. "Full screen" (or a double click) shows the cluster alone.
 
 Not played: which theme is too heavy (the browser's GPU says nothing about the cluster's), the renderer's loss guard
 and quarantine, BMW's other layouts (Sport, Track, assisted driving), its menu list on the cluster, fuel and
-temperature gauges (they stand still). Whether the size of one layer or the area of many takes the dials away is not
-known; here it is one layer's size.
+temperature gauges (they stand still).
+### How the car behaves
+
+A design that is smooth on a perfect car proves little. `conditions.js` adds what takes time and what goes wrong:
+
+- **Perfect**: nothing. **Real car** (the start): what was measured on that G80 with the Waze map up, and guesses where
+  nothing was. **Bad day**: every fault often, to see whether a design comes back cleanly.
+- What it plays: the engine-to-app lag; the wait before a target is on the display; the Waze map's share of the
+  upload budget ("held" under COSTS counts the waits); BMW's HUD pop-ups, also by the menu button; the HUD blank
+  while the app is told "shown"; signals stopping; restarts; and an old cluster-render dropping layers.
+- "The figures, and where they come from" lists each value as measured, reported, guess, set by you or made worse.
+- `--car perfect|real|bad` picks the start, `--seed N` repeats a run's chances (the log prints the seed).
+
+It cannot tell how often faults really happen, nor whether a design is too heavy for the cluster's GPU.
 
 ### What the stand-in draws
 
