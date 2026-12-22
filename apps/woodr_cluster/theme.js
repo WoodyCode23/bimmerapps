@@ -15,7 +15,8 @@
  * Rules this file keeps (they come from the car, see tools/design-center/README.md):
  *   - everything stays above y 646: BMW's bottom strip holds the car's gear letter and lamps, and covering it leaves
  *     stray black boxes;
- *   - clear of the gear box (x 1406 to 1597, y 342 to 419) and of the belt lamp (x 587 to 626, y 663 to 700);
+ *   - nothing that matters behind the PARK lamp (x 1840 to 1920, y 215 to 251) or the driver camera (x 757 to 1191,
+ *     y 0 to 135), or in the top corners, which the hood hides;
  *   - few shaders (4 here): the cluster compiles each new shader inside one frame, and too many at once restart it;
  *   - read-only: signals in, pixels out. Nothing here sends anything to the car.
  *

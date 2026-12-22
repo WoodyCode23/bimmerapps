@@ -47,7 +47,7 @@ mgu.run({
                 : ['Your cluster is off. Nothing is drawn on the cluster.',
                     'Turn on "Show my cluster" in Settings to draw it: two dials with needles, the speed and the gear.'];
             rows.forEach((l, k) => cv.text(l, 48, 112 + k * 36, 22, k === 0 ? t.text : t.dim));
-            cv.text('It stays above the car\'s bottom strip and clear of the gear box and the belt lamp.', 48, 220, 20, t.dim);
+            cv.text('It stays above the car\'s bottom strip, which holds the gear letter and the warning lamps.', 48, 220, 20, t.dim);
             cv.text('Copy apps/woodr_cluster and change theme.js to design your own.', 48, 252, 20, t.dim);
             G.frame(cv, t, ['Cluster'], 0, []);
             await ui.image('MAIN_GFX', cv);

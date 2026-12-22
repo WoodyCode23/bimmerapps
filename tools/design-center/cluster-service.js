@@ -61,6 +61,7 @@ class ClusterService extends EventEmitter {
         this.cutouts = new Map();                 /* 'client target id' -> { client, target, id, x, y, w, h } */
         this.clients = new Set();
         this.seq = 0; this.animSeq = 0;
+        this.away = false; this.awayTimer = null;  /* the display service gone (restart) */
         this.stock = {};                           /* target -> true while the stock HMI holds it (setStock) */
         this.spent = [];                           /* [time, bytes] written in the last second (the budget) */
         this.lastStats = { at: 0, clients: [], upload: 0, budgetKBs: this.budgetKBs };
@@ -81,7 +82,7 @@ class ClusterService extends EventEmitter {
     }
 
     close() {
-        clearInterval(this.timer); clearInterval(this.statTimer);
+        clearInterval(this.timer); clearInterval(this.statTimer); clearTimeout(this.awayTimer);
         this.clients.forEach((c) => c.sock.destroy());
         return new Promise((r) => (this.server ? this.server.close(() => r()) : r()));
     }
@@ -138,6 +139,23 @@ class ClusterService extends EventEmitter {
         this.clients.forEach((c) => this._tell(c, { ev: 'target', target: target, state: held ? 'waiting' : this._targetState(target),
             holder: held ? 'stock' : '', reason: held ? 'the stock HMI shows a pop-up' : '', retry_in_ms: 0, rendering: 'none', guide_disabled: 0, disabled: 0 }));
         this.emit('target', target, held ? 'waiting' : this._targetState(target));
+    }
+
+    /** the display goes away for `ms` (the cluster restarting, as under a theme too heavy for it) and comes back with
+     *  every layer. The renderer's loss guard (one app back at a time, quarantine) is not played here. */
+    restart(ms) {
+        if (this.away) return;
+        const tell = () => {
+            this._restate();
+            Object.keys(this.targets).forEach((t) => {
+                const s = this._targetState(t);
+                this.clients.forEach((c) => this._tell(c, { ev: 'target', target: t, state: s, holder: '', reason: this.away ? 'the display service is away' : '', retry_in_ms: 0, rendering: 'none', guide_disabled: 0, disabled: 0 }));
+                this.emit('target', t, s);
+            });
+            this.emit('cluster', { away: this.away });
+        };
+        this.away = true; tell();
+        this.awayTimer = setTimeout(() => { this.away = false; tell(); }, ms);
     }
 
     /** base, or base#2, base#3...: a name no other live connection has */
@@ -709,7 +727,7 @@ class ClusterService extends EventEmitter {
     }
 
     _targetState(t) {
-        if (this.stock[t]) return 'waiting';
+        if (this.stock[t] || this.away) return 'waiting';
         return Array.from(this.layers.values()).some((l) => l.target === t && l.visible) ? 'shown' : 'idle';
     }
 
@@ -723,6 +741,7 @@ class ClusterService extends EventEmitter {
             else if (l.kind === 'text') { const f = this.fonts.get(l.font), a = f && this.assets.get(f.asset); l.have = !!(a && a.have); }
             if (l.err) { s = 'error'; reason = l.err; }
             else if (!l.visible) s = 'hidden';
+            else if (this.away) { s = 'waiting'; reason = 'the display service is away'; }
             else if (this.stock[l.target] && l.yield) { s = 'waiting'; reason = 'the stock HMI shows a pop-up'; }
             else if (!l.have) s = 'stalled';
             else {

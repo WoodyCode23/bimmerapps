@@ -14,8 +14,8 @@ header h1 span { color: var(--accent); }
 #apps { display: flex; gap: 10px; flex-wrap: wrap; color: var(--dim); font-size: 12px; }
 #apps b { color: var(--text); }
 #apps .running { color: var(--ok); } #apps .bad { color: var(--warn); }
-main { display: grid; grid-template-columns: 1fr 300px; gap: 12px; padding: 12px; }
-.screens { display: grid; gap: 12px; min-width: 0; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 12px; align-items: start; }
+.screens { display: grid; gap: 12px; min-width: 0; align-content: start; }
 .pane { position: relative; background: #000; border: 1px solid var(--line); }
 .pane h2 { position: absolute; left: 8px; top: 6px; margin: 0; font-size: 11px; letter-spacing: .1em; color: var(--dim); z-index: 2; pointer-events: none; }
 .pane .uncal { position: absolute; right: 8px; top: 6px; font-size: 11px; color: var(--warn); z-index: 2; pointer-events: none; }
@@ -58,14 +58,14 @@ pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height
   <div class="screens">
     <div class="pane centre"><h2>CENTRE SCREEN</h2><iframe id="centre" title="Centre screen"></iframe></div>
     <div class="row">
-      <div class="pane"><h2>INSTRUMENT CLUSTER</h2><span class="uncal">uncalibrated</span><canvas id="cluster" width="1920" height="720"></canvas></div>
+      <div class="pane"><h2>INSTRUMENT CLUSTER</h2><span class="uncal">positions from the car, colours by eye</span><canvas id="cluster" width="1920" height="720"></canvas></div>
       <div class="pane"><h2>HEAD-UP DISPLAY</h2><span class="uncal">uncalibrated</span><canvas id="hud" width="800" height="480"></canvas></div>
     </div>
   </div>
   <aside>
     <section>
       <h3>DRIVE</h3>
-      <div class="wheel" style="margin-bottom:8px"><button id="demo" class="on">Demo drive</button><button id="manual">Manual</button></div>
+      <div class="wheel" style="margin-bottom:8px"><button id="drive" title="One drive for the car's dials and both apps">Drive</button><button id="manual">Manual</button><button id="demo" title="Each app plays its own demo; the car's dials stand still">Apps' own demo</button></div>
       <div class="sig" id="sig"></div>
     </section>
     <section>
@@ -82,9 +82,17 @@ pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height
       <p class="small">On: the HUD is taken as when the car shows its own pop-up. Layers that yield wait.</p>
     </section>
     <section>
+      <h3>THE CAR'S CLUSTER</h3>
+      <p class="small" id="carnote"></p>
+      <label class="chk"><input type="checkbox" id="mask" checked> Hide what the driver cannot see (hood, camera)</label>
+      <label class="chk"><input type="checkbox" id="belt" checked> Belt lamps</label>
+      <label class="chk"><input type="checkbox" id="msg"> A message ("Hood open.")</label>
+      <div class="wheel" style="margin-top:8px"><button id="door" title="The cluster redraws, which clears the black boxes">Open a door</button><button id="restart" title="As when a theme is too heavy: dark, then every layer comes back">Cluster restarts</button><button id="full">Full screen</button></div>
+    </section>
+    <section>
       <h3>CAR GUIDES (G80 M3)</h3>
       <label class="chk"><input type="checkbox" id="guides"> Mark what a cluster theme must keep clear</label>
-      <p class="small">Red: everything below y 646 (BMW's bottom strip; covering it leaves stray black boxes). Amber: the gear box and the belt lamp. Measured on the car.</p>
+      <p class="small">Red: BMW's bottom strip, y 646 and below. Amber: the gear letter (covering it brings the black boxes), the lamps the car draws over you, and what the camera hides.</p>
     </section>
     <section>
       <h3>WHAT THE APPS COST</h3>
@@ -98,7 +106,7 @@ pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height
     </section>
     <section>
       <h3>NOTES</h3>
-      <p class="small">Centre screen: the car's own draw engine. Cluster and HUD: a stand-in for the cluster renderer, and the pictures behind them are placeholders until the calibration session at the car. Shaders: <span id="webgl"></span>.</p>
+      <p class="small">Centre screen: the car's own draw engine. Cluster and HUD: a stand-in for the cluster renderer, and BMW's dials are our own drawing from photos of the car; the HUD's road and windscreen look are guesses. Shaders: <span id="webgl"></span>.</p>
       <pre id="err"></pre>
     </section>
   </aside>
@@ -106,6 +114,7 @@ pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height
 <script src="stack.js"></script>
 <script src="fx.js"></script>
 <script src="gl.js"></script>
+<script src="car.js"></script>
 <script src="dc.js"></script>
 </body>
 </html>

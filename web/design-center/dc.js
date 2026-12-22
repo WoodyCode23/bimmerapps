@@ -3,14 +3,18 @@
  * Layers are drawn by gl.js (WebGL) in the renderer's stacking order; animations play here from their keys. */
 (function () {
     'use strict';
-    var S = window.DcStack, GL = window.DcGL;
+    var S = window.DcStack, GL = window.DcGL, Car = window.DcCar;
     var $ = function (id) { return document.getElementById(id); };
     var layers = {};                    /* id -> entry { l: layer fields, src: shader source, uniforms, binds, links, anims, madeAt } */
     var assets = {}, values = {}, fonts = {}, cutouts = {}, fxsrc = {}, shaderErrors = {}, notes = [];
     var ws = null, hello = null, dirty = true, moving = false, guidesOn = false;
-    var bgCluster = new Image(), bgRoad = new Image();
-    bgCluster.src = 'placeholder-cluster.png'; bgRoad.src = 'placeholder-road.png';
-    bgCluster.onload = bgRoad.onload = function () { dirty = true; };
+    var bgCluster = document.createElement('canvas'), bgRoad = new Image();
+    bgCluster.width = 1920; bgCluster.height = 720;
+    bgRoad.src = 'placeholder-road.png';
+    bgRoad.onload = function () { dirty = true; };
+    /* the car (car.js): its values as the drive or the panel gives them, and what its cluster is doing */
+    var car = { rpm: 850, speed: 0, gear: 'P', belt: true, message: '', dist: 0, clock: '' };
+    var boxes = false, away = false, mask = true, stockUp = true, lastCar = 0;
     var panes = { panel: new GL.Pane('panel', 1920, 720), hud: new GL.Pane('hud', 800, 480) };
     var noGL = !panes.panel.gl || !panes.hud.gl;
     var gl2 = !noGL && panes.panel.gl2;
@@ -75,6 +79,8 @@
             showErrors(); dirty = true;
         } else if (m.t === 'note') { notes.unshift(m); notes = notes.slice(0, 12); showErrors(); }
         else if (m.t === 'stats') showStats(m);
+        else if (m.t === 'sim') { onSim(m); }
+        else if (m.t === 'cluster') { away = !!m.away; if (away) boxes = false; $('restart').disabled = away; dirty = true; }
         else if (m.t === 'gate') { $('gmenu').className = 'dot' + (m.menu ? ' on' : ''); $('groll').className = 'dot' + (m.roll ? ' on' : ''); }
     }
 
@@ -126,17 +132,24 @@
         if (!dirty && !moving) return;
         dirty = false;
         var any = false;
-        /* the cluster: the stock picture, our layers over it (blended as asked), nothing below y 646 */
-        var g = $('cluster').getContext('2d');
+        /* the cluster: the car's own scene, our layers over it (blended as asked), then what the car paints on top */
+        var g = $('cluster').getContext('2d'), v = Car.judge(Object.keys(layers).map(function (k) { return layers[k].l; }));
+        stockUp = v.stock;
+        if (v.gear && !boxes) { boxes = true; }
+        carNote(v);
         g.clearRect(0, 0, 1920, 720);
-        if (panes.panel.gl) { var r = panes.panel.draw(modelFor('panel', bgCluster, S.PANEL_BOTTOM)); any = any || r.moving; g.drawImage(panes.panel.canvas, 0, 0); }
+        Car.drawStock(bgCluster.getContext('2d'), car, stockUp);
+        if (away) { g.fillStyle = '#000'; g.fillRect(0, 0, 1920, 720); }
+        else if (panes.panel.gl) { var r = panes.panel.draw(modelFor('panel', bgCluster, 0)); any = any || r.moving; g.drawImage(panes.panel.canvas, 0, 0); }
+        if (!away) Car.drawOver(g, car, boxes);
+        if (mask) Car.drawMask(g);
         if (guidesOn) drawGuides(g);
         /* the HUD: drawn on black, then added to the road as light (black is clear); full strength only in the window */
         var h = $('hud').getContext('2d'), w = S.HUD_WINDOW;
         h.globalCompositeOperation = 'source-over'; h.globalAlpha = 1;
         h.clearRect(0, 0, 800, 480);
         if (bgRoad.complete && bgRoad.naturalWidth) h.drawImage(bgRoad, 0, 0);
-        if (panes.hud.gl) {
+        if (panes.hud.gl && !away) {
             var r2 = panes.hud.draw(modelFor('hud', null, 0)); any = any || r2.moving;
             h.globalCompositeOperation = 'lighter';
             h.globalAlpha = 0.15; h.drawImage(panes.hud.canvas, 0, 0);
@@ -145,6 +158,26 @@
         h.globalCompositeOperation = 'source-over'; h.globalAlpha = 1;
         h.setLineDash([6, 6]); h.strokeStyle = 'rgba(255,255,255,0.25)'; h.strokeRect(w.x + 0.5, w.y + 0.5, w.w - 1, w.h - 1); h.setLineDash([]);
         moving = any;
+    }
+
+    /* ---------------- the car's side ---------------- */
+    function onSim(m) {
+        var v = m.v || {}, t = now();
+        if (lastCar) car.dist += car.speed / 3.6 * Math.min(0.5, (t - lastCar) / 1000);
+        lastCar = t;
+        ['rpm', 'speed', 'gear'].forEach(function (k) { if (v[k] !== undefined) car[k] = v[k]; });
+        var d = new Date(), h = d.getHours();
+        car.clock = (h % 12 || 12) + ':' + ('0' + d.getMinutes()).slice(-2) + (h < 12 ? ' am' : ' pm');
+        if (m.mode === 'drive') SIG.forEach(function (s) { if (v[s[0]] !== undefined) { sig.v[s[0]] = v[s[0]]; $('sig_' + s[0]).value = v[s[0]]; $('out_' + s[0]).textContent = Math.round(v[s[0]] * 100) / 100; } });
+        if (m.mode === 'drive' && v.gear) { sig.v.gear = v.gear; gs.value = v.gear; }
+        if (m.mode !== sig.mode) { sig.mode = m.mode; modeButtons(); }
+        dirty = true;
+    }
+    function carNote(v) {
+        var s = away ? 'The cluster is restarting: dark, every layer waits.'
+            : (v.stock ? 'BMW\'s dials are up; your layers are drawn over them.' : 'A whole-panel layer is up: the car took its own dials away.')
+                + (boxes ? (v.gear ? ' BLACK BOXES: a layer covers the gear letter.' : ' The black boxes stay until the cluster redraws: open a door.') : '');
+        if ($('carnote').textContent !== s) { $('carnote').textContent = s; $('carnote').className = 'small' + (boxes || away ? ' bad' : ''); }
     }
 
     /* ---------------- what the apps cost, and what went wrong ---------------- */
@@ -188,11 +221,11 @@
     /* ---------------- the panel ---------------- */
     var SIG = [['rpm', 'Revs', 0, 8000, 50, 900], ['speed', 'km/h', 0, 300, 1, 0], ['coolant', 'Coolant', -20, 130, 1, 90], ['oil', 'Oil', -20, 150, 1, 95],
         ['torque', 'Torque', 0, 800, 5, 40], ['gLong', 'g long', -1.5, 1.5, 0.05, 0], ['gLat', 'g lat', -1.5, 1.5, 0.05, 0]];
-    var sig = { mode: 'demo', v: { gear: 'P' } };
+    var sig = { mode: '', v: { gear: 'P' } };
     SIG.forEach(function (s) {
         sig.v[s[0]] = s[5];
         var lab = document.createElement('label'), name = document.createElement('span'), r = document.createElement('input'), out = document.createElement('output');
-        name.textContent = s[1]; r.type = 'range'; r.min = s[2]; r.max = s[3]; r.step = s[4]; r.value = s[5]; out.textContent = s[5]; r.id = 'sig_' + s[0];
+        name.textContent = s[1]; r.type = 'range'; r.min = s[2]; r.max = s[3]; r.step = s[4]; r.value = s[5]; out.textContent = s[5]; r.id = 'sig_' + s[0]; out.id = 'out_' + s[0];
         r.oninput = function () { sig.v[s[0]] = Number(r.value); out.textContent = r.value; manual(); };
         lab.appendChild(name); lab.appendChild(r); lab.appendChild(out); $('sig').appendChild(lab);
     });
@@ -201,9 +234,10 @@
     ['P', 'R', 'N', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'].forEach(function (x) { var o = document.createElement('option'); o.textContent = x; gs.appendChild(o); });
     gs.onchange = function () { sig.v.gear = gs.value; manual(); };
     gl.appendChild(gn); gl.appendChild(gs); gl.appendChild(document.createElement('span')); $('sig').appendChild(gl);
-    function manual() { sig.mode = 'manual'; $('manual').className = 'on'; $('demo').className = ''; send({ t: 'sig', mode: 'manual', v: sig.v }); }
+    function modeButtons() { ['drive', 'demo', 'manual'].forEach(function (k) { $(k).className = sig.mode === k ? 'on' : ''; }); }
+    function manual() { sig.mode = 'manual'; modeButtons(); send({ t: 'sig', mode: 'manual', v: sig.v }); }
     $('manual').onclick = manual;
-    $('demo').onclick = function () { sig.mode = 'demo'; $('demo').className = 'on'; $('manual').className = ''; send({ t: 'sig', mode: 'demo', v: sig.v }); };
+    ['drive', 'demo'].forEach(function (k) { $(k).onclick = function () { sig.mode = k; modeButtons(); send({ t: 'sig', mode: k, v: sig.v }); }; });
 
     Array.prototype.forEach.call(document.querySelectorAll('[data-w]'), function (b) { b.onclick = function () { send({ t: 'wheel', b: b.getAttribute('data-w') }); }; });
     var KEYS = { m: 'menu', M: 'menu', ArrowUp: 'up', ArrowDown: 'down', Enter: 'press' };
@@ -214,6 +248,14 @@
     var stockOn = false;
     $('stock').onclick = function () { stockOn = !stockOn; this.textContent = 'Stock pop-up on the HUD: ' + (stockOn ? 'on' : 'off'); this.className = stockOn ? 'on' : ''; send({ t: 'stock', target: 'hud', on: stockOn }); };
 
+    /* the car's own doings */
+    $('door').onclick = function () { boxes = false; dirty = true; };
+    $('restart').onclick = function () { send({ t: 'restart' }); };
+    $('belt').onchange = function () { car.belt = this.checked; dirty = true; };
+    $('msg').onchange = function () { car.message = this.checked ? 'Hood open.' : ''; dirty = true; };
+    $('mask').onchange = function () { mask = this.checked; dirty = true; };
+    $('full').onclick = $('cluster').ondblclick = function () { if (document.fullscreenElement) document.exitFullscreen(); else $('cluster').requestFullscreen(); };
+
     /* the owner's car: areas a cluster theme must keep clear */
     function setGuides(on) { guidesOn = !!on; $('guides').checked = guidesOn; try { localStorage.setItem('dcGuides', guidesOn ? '1' : '0'); } catch (e) { /* private mode */ } dirty = true; }
     $('guides').onchange = function () { setGuides(this.checked); };
@@ -223,5 +265,5 @@
     connect();
     requestAnimationFrame(draw);
     window.DcPage = { layers: function () { return layers; }, send: send, panes: panes, assets: function () { return assets; }, values: function () { return values; },
-        shaderErrors: function () { return shaderErrors; }, setGuides: setGuides, gl2: gl2 };
+        shaderErrors: function () { return shaderErrors; }, car: function () { return { stock: stockUp, boxes: boxes, away: away, v: car }; }, setMask: function (on) { mask = !!on; $('mask').checked = mask; dirty = true; }, setGuides: setGuides, gl2: gl2 };
 })();

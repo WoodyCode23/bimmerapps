@@ -1,7 +1,7 @@
 'use strict';
 /* node tools/design-center/test/cluster_app.test.js
  * The starter cluster (apps/woodr_cluster) under the Design Center, in headless Edge: it draws nothing while its
- * setting is off; switched on it puts its layers on the panel, none of them below y 646 or in the gear box or belt
+ * setting is off; switched on it puts its layers on the panel, none of them below y 646 (the gear letter and belt
  * lamp; a new engine speed moves the needle and costs one small message; the picture is saved to
  * preview/design-center/cluster-starter.png. Skipped where no Edge is installed. */
 const { ROOT, start, stop, check, done, edgePath, browser, fs, path } = require('./helpers');
@@ -36,8 +36,8 @@ const until = async (fn, ms, what) => { const end = Date.now() + (ms || 5000); w
             if (l.some((q) => q.target !== 'panel')) throw new Error('a layer off the panel');
             const hit = l.filter((q) => q.y + q.h > 646);
             if (hit.length) throw new Error('below y 646: ' + JSON.stringify(hit));
-            const gear = l.filter((q) => q.x < 1597 && q.x + q.w > 1406 && q.y < 419 && q.y + q.h > 342 && q.w < 1900);
-            if (gear.length) throw new Error('in the gear box: ' + JSON.stringify(gear));
+            await until(async () => (await b.ev('DcPage.car().stock')) === false, 5000, 'the car to take its own dials away');
+            if (await b.ev('DcPage.car().boxes')) throw new Error('black boxes: a layer covers the gear letter');
             const shaders = await b.ev('Object.keys(DcPage.layers()).length');
             if (!(shaders < 16)) throw new Error('too many layers');
             const bad = l.filter((q) => q.state === 'error');
@@ -63,10 +63,11 @@ const until = async (fn, ms, what) => { const end = Date.now() + (ms || 5000); w
             if (!/woodr_cluster/.test(cost)) throw new Error('no cost row: ' + cost);
         });
 
-        await check('nothing is drawn in the car\'s zones (bottom strip, gear box, belt lamp), guides on', async () => {
+        await check('nothing of the app\'s is drawn in the bottom strip, and the car\'s belt lamp shows there', async () => {
             const dark = (p) => p[0] + p[1] + p[2] < 120;
             await b.ev('DcPage.setGuides(false)'); await wait(400);
-            for (const p of [[1500, 380], [1420, 350], [606, 680], [1000, 700], [300, 700]]) if (!dark(await px(p[0], p[1]))) throw new Error('lit at ' + p + ': ' + (await px(p[0], p[1])));
+            if (dark(await px(618, 700))) throw new Error('no belt lamp');
+            for (const p of [[1000, 700], [300, 712], [1300, 700]]) if (!dark(await px(p[0], p[1]))) throw new Error('lit at ' + p + ': ' + (await px(p[0], p[1])));
         });
         await b.ev('DcPage.setGuides(true)'); await wait(400);
         /* the cluster pane alone (the page is taller than the window: capture beyond it) */

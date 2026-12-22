@@ -26,11 +26,31 @@ nothing listens beyond 127.0.0.1. Nothing here talks to the car.
   the protocol's limits and refusal wording (layer, asset, uniform, animation and key counts, the 64 KB shader), the
   stacking order (class, z, newest), the frame caps, the 5,000 KB/s upload budget, the key sampling of eased
   curves, the placement of a quad (`v_uv` 0,0 at the top-left, pivot, rotate) and the blend presets.
-  A stand-in: the GPU (your browser's WebGL, not the cluster's), the picture behind the layers (a placeholder until
-  the car is photographed), the HUD's windscreen look, timing of a shader compile, and how an animation and the
-  upload pacing are played (see below).
-- **Uncalibrated:** until the calibration session at the car, the cluster behind the layers is a placeholder picture
-  and the HUD's windscreen look is a guess. Both panes say so.
+  A stand-in: the GPU (your browser's WebGL, not the cluster's), the HUD's windscreen look, timing of a shader
+  compile, and how an animation and the upload pacing are played (see below).
+- **The car around the layers: measured, then drawn by us** (`web/design-center/car.js`). See "The car's cluster".
+- **Uncalibrated:** the HUD's windscreen look and road, and every colour and brightness, are guesses.
+
+### The car's cluster
+
+BMW's own dials are drawn live behind the layers, at positions read off photos of test grids on one G80 M3 (within 1 to
+2 px on the grid, up to 6 px on the dials). One **Drive** feeds them and both apps the same values, engine speed 9 to 14
+times a second and road speed about 55, as measured on that car. It behaves as the car did:
+
+| You do | The car does |
+|---|---|
+| draw a small layer | keeps its dials, your layer over them |
+| draw a layer the size of the panel | takes its dials, map and messages away: see-through parts show black. The strip stays |
+| cover the gear letter (x 1380-1460, y 656-720) | paints black boxes over the picture, and they stay until "Open a door" |
+| anything | draws PARK, the gear letter and the driver's belt lamp on top; the hood hides the top corners, the driver camera the top middle |
+
+"Cluster restarts" shows what a theme too heavy for the cluster causes: dark (10 s here, 8 to 60 s in a car), every
+layer waiting, then back. "Full screen" (or a double click) shows the cluster alone.
+
+Not played: which theme is too heavy (the browser's GPU says nothing about the cluster's), the renderer's loss guard
+and quarantine, BMW's other layouts (Sport, Track, assisted driving), its menu list on the cluster, fuel and
+temperature gauges (they stand still). Whether the size of one layer or the area of many takes the dials away is not
+known; here it is one layer's size.
 
 ### What the stand-in draws
 
@@ -67,8 +87,8 @@ node tools/design-center/server.js --app woodr_cluster
    starter draws nothing until you do). In the left panel, set Manual signals (rpm, speed, gear) and watch the needles.
    Edit `theme.js` and save: the app restarts and the cluster follows.
    To run the starter beside another centre-screen app, use `--hud woodr_cluster`.
-4. Turn on **Car guides** (left panel) to mark what the car owns: everything below y 646 (BMW's bottom strip), the gear
-   box (x 1406-1597, y 342-419) and the belt lamp (x 587-626, y 663-700). Keep your layers off them.
+4. Turn on **Car guides** (left panel) to mark what the car owns: BMW's bottom strip (y 646 and below) with the gear
+   letter and the belt lamp in it, the PARK lamp, and what the driver camera hides.
 5. Read **What the apps cost**: per app, messages a second, bytes a second and pixel bytes uploaded, against the shared
    link budget of about 5,000 KB/s (the map shares it). A shader theme should show a handful of messages and no pixels.
 
@@ -83,7 +103,7 @@ Everything in the cluster pane is unchecked against the car until these are done
 - the `v_uv` and `rotate` directions and the needle pivot match the real panel;
 - the animated needle keeps up (the renderer plays the animations by itself) and the car's own cluster picture and
   the gear, PARK and belt lamps still show;
-- the guide numbers (strip, gear box, belt lamp) against a photograph of the real cluster;
+- colours and brightness against a straight photo of the real cluster;
 - how many shaders and how big a theme the cluster takes before it restarts, and the real upload budget with the map.
 
 ## Test cards

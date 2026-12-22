@@ -101,10 +101,10 @@ const solid = (r, g, b, a) => 'precision mediump float;\nvoid main(){ gl_FragCol
             await until(async () => is(await px(375, 350), [255, 0, 255]), 5000, 'closed');
         });
 
-        await check('nothing is drawn below y 646 (BMW\'s bottom strip)', async () => {
-            cr.effect({ target: 'panel', x: 700, y: 600, w: 100, h: 100, fs: solid(0, 1, 1, 1) });
-            await until(async () => is(await px(750, 620), [0, 255, 255]), 5000, 'above the strip');
-            if (is(await px(750, 680), [0, 255, 255])) throw new Error('drawn in the strip');
+        await check('a layer draws in the bottom strip too, as on the car', async () => {
+            const ref = cr.effect({ target: 'panel', x: 700, y: 600, w: 100, h: 100, fs: solid(0, 1, 1, 1) });
+            await until(async () => is(await px(750, 620), [0, 255, 255]) && is(await px(750, 680), [0, 255, 255]), 5000, 'above and in the strip');
+            cr.drop(ref);
         });
 
         await check('text: a font atlas and a string, drawn where the layer is', async () => {
@@ -132,13 +132,13 @@ const solid = (r, g, b, a) => 'precision mediump float;\nvoid main(){ gl_FragCol
             if (is(await px(1750, 150), [255, 0, 0])) throw new Error('a broken shader drew');
         });
 
-        await check('guides: off by default; on, they mark the bottom strip, the gear box and the belt lamp; the switch turns them off again', async () => {
-            const hot = async () => px(1500, 380);          /* inside the gear box (x 1406-1597, y 342-419) */
+        await check('guides: off by default; on, they mark the bottom strip, the gear letter and the belt lamp; the switch turns them off again', async () => {
+            const hot = async () => px(1390, 712);          /* in the gear letter's window, beside the letter */
             await b.ev('DcPage.setGuides(false)'); await wait(300);
             const off = await hot();
             await b.ev('DcPage.setGuides(true)'); await wait(300);
             const on = await hot(), strip = await px(1200, 700), belt = await px(606, 690);
-            if (JSON.stringify(off) === JSON.stringify(on)) throw new Error('the gear box guide did not show');
+            if (JSON.stringify(off) === JSON.stringify(on)) throw new Error('the gear letter guide did not show');
             if (!(strip[0] > strip[1] + 30)) throw new Error('the bottom strip is not marked red: ' + strip);
             if (!(belt[0] > belt[2] + 30)) throw new Error('the belt lamp is not marked: ' + belt);
             await b.ev('DcPage.setGuides(false)'); await wait(300);

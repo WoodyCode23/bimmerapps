@@ -198,7 +198,7 @@
         gl.viewport(0, 0, W, H);
         gl.clearColor(0, 0, 0, 1); gl.clearStencil(0);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-        if (m.bg && m.bg.complete && m.bg.naturalWidth) this.drawPicture(m.bg);
+        if (m.bg && (m.bg.getContext || (m.bg.complete && m.bg.naturalWidth))) this.drawPicture(m.bg);
         if (m.clipBottom) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, H - m.clipBottom, W, m.clipBottom); }
         if (m.cutouts && m.cutouts.length) {
             gl.enable(gl.STENCIL_TEST);
@@ -241,6 +241,10 @@
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        }
+        else if (img.getContext) {           /* a canvas: what is on it now */
+            gl.bindTexture(gl.TEXTURE_2D, this.bgTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
         }
         gl.disable(gl.BLEND);
         this.drawImageQuad(this.bgTex, Fx.placement({ x: 0, y: 0, w: this.W, h: this.H }), this.W, this.H, 1);

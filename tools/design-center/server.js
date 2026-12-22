@@ -16,7 +16,9 @@
  *                      'asset'|'value'|'font'|'cutout'|'note'|'stats', ...the event's fields}
  *                      binary: u32 id length | id (utf8) | u16 n | n x {u16 x, y, w, h} | pixels (RGBA, or R8 for an
  *                      r8 asset; n 0: whole)
- *       from the page: {t:'sig', mode, v}  (to both apps)   {t:'wheel', b: 'menu'|'up'|'down'|'press'}  (to both apps)
+ *                      {t:'sim', mode, v}  the car's values, for its own dials   {t:'cluster', away}  (it restarts)
+ *       from the page: {t:'sig', mode: 'drive'|'manual'|'demo', v}  (to both apps; drive: drive.js)   {t:'restart'}
+ *                       {t:'wheel', b: 'menu'|'up'|'down'|'press'}  (to both apps)
  *                      {t:'stock', target, on}  (the stock HMI's pop-up takes the target)
  *                      {t:'shader', id, ok, log}  (the page compiled a layer's shader: its log when it did not)
  */
@@ -31,6 +33,7 @@ if (typeof WebSocket === 'undefined') {
 }
 const { ClusterService, TARGETS, own } = require('./cluster-service');
 const { accept } = require('./ws');
+const Drive = require('./drive');
 const STACK = require('../../web/design-center/stack.js');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -73,7 +76,7 @@ function toPage(ws, name, a, b, c) {
     else if (name === 'client' || name === 'warn') return;
     else ws.send(Object.assign({ t: name }, a));
 }
-['layer', 'drop', 'pixels', 'target', 'effect', 'uniform', 'bind', 'link', 'anim', 'stop', 'asset', 'value', 'font', 'cutout', 'note', 'stats'].forEach((name) => {
+['layer', 'drop', 'pixels', 'target', 'effect', 'uniform', 'bind', 'link', 'anim', 'stop', 'asset', 'value', 'font', 'cutout', 'note', 'stats', 'cluster'].forEach((name) => {
     svc.on(name, (a, b, c) => pages.forEach((p) => toPage(p, name, a, b, c)));
 });
 svc.on('client', (name, s) => log('cluster client ' + name + ' ' + s));
@@ -84,7 +87,7 @@ const apps = [{ id: CENTRE, port: PORT + 1, status: 'starting', text: '' }, { id
 const appsMsg = () => ({ t: 'apps', apps: apps.map((a) => ({ id: a.id, port: a.port, status: a.status, text: a.text })) });
 function launch(a) {
     const env = Object.assign({}, process.env, {
-        EMU_PREVIEW_ONLY: '1', EMU_PYTHON: python(), WOODY_SHM: SHM, DC_CLUSTER_SOCK: PIPE,
+        EMU_PREVIEW_ONLY: '1', EMU_PYTHON: python(), WOODY_SHM: SHM, DC_CLUSTER_SOCK: PIPE, EMU_CAR_RATES: '1',
         NODE_OPTIONS: ((process.env.NODE_OPTIONS || '') + ' --require ' + JSON.stringify(path.join(__dirname, 'shim.js'))).trim(),
     });
     a.proc = spawn(process.execPath, [path.join(ROOT, 'kit', 'tools', 'emu.js'), a.id, '--port', String(a.port)], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -109,6 +112,26 @@ function connectEmu(a) {
     ws.onerror = () => {};
 }
 const toApps = (m) => apps.forEach((a) => { if (a.ws && a.ws.readyState === 1) a.ws.send(JSON.stringify(m)); });
+
+/* ---------------- the car's values: the drive, or what the page's sliders say ---------------- */
+const RESTART_MS = 10000;                                 /* the real one takes 8 to 60 s */
+const sim = { mode: 'drive', t0: Date.now(), v: Drive.at(0) };
+const simMsg = () => ({ t: 'sim', mode: sim.mode, v: sim.v });
+function setSim(m) {
+    sim.mode = m.mode === 'manual' ? 'manual' : m.mode === 'drive' ? 'drive' : 'demo';
+    if (sim.mode === 'drive') { sim.t0 = Date.now(); return; }
+    /* the apps' own demos: nobody knows their values, so the car's dials stand still */
+    sim.v = sim.mode === 'manual' ? m.v || {} : Object.assign(Drive.at(0), { rpm: 850, gear: 'P' });
+    toApps({ t: 'sig', mode: sim.mode, v: m.v || {} });
+    toPages(simMsg());
+}
+setInterval(() => {
+    if (sim.mode !== 'drive') return;
+    sim.v = Drive.at((Date.now() - sim.t0) / 1000);
+    toApps({ t: 'sig', mode: 'manual', v: sim.v });
+    toPages(simMsg());
+}, 20).unref();
+
 function feed(field, on, off, ms) {
     toApps({ t: 'feed', iface: WHEEL, field, value: on });
     setTimeout(() => toApps({ t: 'feed', iface: WHEEL, field, value: off }), ms);
@@ -154,7 +177,8 @@ server.on('upgrade', (req, sock, head) => {
     ws.on('message', (m) => {
         try {
             if (m.t === 'shader' && typeof m.id === 'string') svc.shaderResult(m.id, !!m.ok, String(m.log || '').slice(0, 4000));
-            else if (m.t === 'sig') toApps({ t: 'sig', mode: m.mode === 'manual' ? 'manual' : 'demo', v: m.v || {} });
+            else if (m.t === 'sig') setSim(m);
+            else if (m.t === 'restart') svc.restart(RESTART_MS);
             else if (m.t === 'wheel' && WHEEL_DO[m.b]) WHEEL_DO[m.b]();
             else if (m.t === 'stock' && own(TARGETS, m.target)) svc.setStock(m.target, !!m.on);
         } catch (e) { log('page message: ' + e.message); }
@@ -165,6 +189,8 @@ server.on('upgrade', (req, sock, head) => {
     svc.replay((name, a, b, c) => toPage(ws, name, a, b, c));
     ws.send(Object.assign({ t: 'stats' }, svc.stats()));
     ws.send(Object.assign({ t: 'gate' }, gate));
+    ws.send(simMsg());
+    ws.send({ t: 'cluster', away: svc.away });
 });
 
 function stopAll() { apps.forEach((a) => { try { if (process.platform === 'win32' && a.proc) execFileSync('taskkill', ['/pid', String(a.proc.pid), '/t', '/f'], { stdio: 'ignore' }); else if (a.proc) a.proc.kill(); } catch (e) { /* gone */ } }); }

@@ -79,12 +79,13 @@ const anim = (t, v, width, o) => Object.assign({ t, v, width: width || 1, loop: 
         const sp = Fx.layoutText(font, atlas, 'A A?', { size: 10, spacing: 0, w: 100, h: 10, align: 'left', max: 64 });
         if (sp.quads.length !== 2 || sp.quads[1].x !== 15 || !near(sp.width, 10 + 5 + 10 + 5)) throw new Error('space ' + sp.quads[1].x + ' ' + sp.width);
     });
-    await check('car guides: the bottom strip, the gear box and the belt lamp as measured; a rect that touches one says which', async () => {
+    await check('car guides: the bottom strip, the gear letter, the lamps and the camera as measured; a rect that touches one says which', async () => {
         const by = {}; S.GUIDES.forEach((g) => { by[g.id] = g; });
         if (by.bottom.y !== 646 || by.bottom.y + by.bottom.h !== 720 || by.bottom.w !== 1920) throw new Error('bottom');
-        if (by.gear.x !== 1406 || by.gear.x + by.gear.w !== 1597 || by.gear.y !== 342 || by.gear.y + by.gear.h !== 419) throw new Error('gear');
+        if (by.gear.x !== 1380 || by.gear.x + by.gear.w !== 1460 || by.gear.y !== 656 || by.gear.y + by.gear.h !== 720) throw new Error('gear');
         if (by.belt.x !== 587 || by.belt.x + by.belt.w !== 626 || by.belt.y !== 663 || by.belt.y + by.belt.h !== 700) throw new Error('belt');
-        if (S.guideHits({ x: 0, y: 0, w: 1920, h: 645 }).length !== 1 || S.guideHits({ x: 0, y: 0, w: 1920, h: 645 })[0] !== 'gear') throw new Error('a full-height theme above 646 meets the gear box');
+        if (S.guideHits({ x: 0, y: 0, w: 1920, h: 645 }).join() !== 'park,camera') throw new Error('a theme above 646 meets only the PARK lamp and the camera');
+        if (S.guideHits({ x: 1406, y: 342, w: 191, h: 77 }).length) throw new Error('the old gear box is free to use');
         if (S.guideHits({ x: 100, y: 100, w: 300, h: 300 }).length) throw new Error('clear');
         if (S.guideHits({ x: 600, y: 640, w: 10, h: 40 }).join() !== 'bottom,belt') throw new Error('belt ' + S.guideHits({ x: 600, y: 640, w: 10, h: 40 }));
     });
