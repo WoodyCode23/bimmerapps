@@ -2,7 +2,7 @@
   "id": "woodr_cluster",
   "title": "Cluster",
   "description": "A starter custom instrument cluster to copy and change: a dark shader background, a rev dial and a speed dial whose needles the cluster turns by itself, and the speed and gear as digits. Off until \"Show my cluster\" is on. Read-only: signals in, pixels out.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "vendor": "custom",
   "loggingId": "OAB5",
   "iconGlyph": "live_data",
@@ -43,6 +43,23 @@
       "type": "bool",
       "default": false,
       "hudLabel": "My cluster"
+    },
+    {
+      "key": "speedUnit",
+      "label": "Speed in",
+      "type": "choice",
+      "default": "mph",
+      "options": [
+        [
+          "mph",
+          "mph"
+        ],
+        [
+          "kmh",
+          "km/h"
+        ]
+      ],
+      "hud": false
     }
   ]
 }

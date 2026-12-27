@@ -22,10 +22,10 @@ const W = 1600, H = 520;
 /** what the app does with or without its screen (autostart): reads the car, draws the cluster while the setting is on */
 async function background(bg) {
     const car = new Car({ log: bg.log, spec: bg.spec, settings: bg.settings, signals: bg.signals }, ['rpm', 'speed', 'gear'], {});
-    const theme = new Theme({ ClusterRender, log: bg.log, name: 'woodr_cluster' });
+    const theme = new Theme({ ClusterRender, log: bg.log, name: 'woodr_cluster', unit: () => bg.settings.get('speedUnit') });
     const apply = () => theme.show(bg.settings.get('show') === true);
     car.onSample((d) => theme.sample(d), () => {});
-    bg.settings.onChange((k) => { if (k === 'show') apply(); });
+    bg.settings.onChange((k) => { if (k === 'show') apply(); else if (k === 'speedUnit' && theme.on) { theme.show(false); apply(); } });
     apply();
     process.on('exit', () => theme.show(false));
     return { car, theme };

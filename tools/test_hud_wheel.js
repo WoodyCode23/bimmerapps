@@ -17,12 +17,12 @@ const ok = (name, cond) => { if (!cond) failed++; console.log((cond ? 'ok   ' : 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* stand-ins: the kit's run() hands us the app, the car has no engine running, the wheel is ours to press */
-let impl = null, wheelOn = null, theSong = null;
+let impl = null, wheelOn = null, theSong = null, theCar = null;
 const layers = [], made = [], dropped = [], drawn = [];
 const stubs = {
     './kit/mgu': { run: (i) => { impl = i; } },
     './kit/gauges': {},
-    './kit/car': function Car() { this.live = { rpm: 0 }; },
+    './kit/car': function Car() { this.live = { rpm: 0 }; theCar = this; this.onSample = (fn) => { this.tell = fn; }; },
     './wheel': { Wheel: function (ctx, on) { wheelOn = on; this.start = () => Promise.resolve(true); } },
     './waze': { Waze: function () { this.st = null; this.poll = () => Promise.resolve(); this.hudBox = () => null; this.setSize = () => Promise.resolve(); } },
     './song': { Song: function () { theSong = this; this.now = null; this.start = () => Promise.resolve(false); this.progress = () => null; this.cover = null; this.coverId = 0; } },
@@ -57,7 +57,21 @@ const log = { info: (m) => logs.push(m), warn: (m) => logs.push('WARN ' + m) };
     wheelOn.onMenu();
     ok('menu button opens the menu on Highlight', st.menuOpen && cur().key === 'highlight');
     roll(1);
-    ok('rolling down moves to the next row, a group', cur().kind === 'group');
+    ok('right under it: pause Warm-Up for this drive', cur().key === 'warmup' && /^Pause/.test(cur().label));
+    const told = () => JSON.parse(fs.readFileSync(path.join(process.env.WOODY_SHM, 'hud.json'), 'utf8')).warmup;
+    const realNow = Date.now; let skip = 0; Date.now = () => realNow() + skip;
+    theCar.tell({ rpm: 900 }, Date.now());
+    wheelOn.onMenu();
+    ok('one press pauses it, Warm-Up HUD is told, the row now resumes', told() === 'hide' && /^Resume/.test(cur().label) && st.menuOpen);
+    theCar.tell({ rpm: 0 }, Date.now()); skip = 3 * 60000; theCar.tell({ rpm: 900 }, Date.now());
+    ok('still paused after a three minute stop', told() === 'hide');
+    theCar.tell({ rpm: 0 }, Date.now()); skip += 20 * 60000; theCar.tell({ rpm: 900 }, Date.now());
+    ok('the next drive: no longer paused, with no restart of the head unit', told() === 'auto' && st.warmup === 'auto');
+    wheelOn.onMenu(); wheelOn.onMenu();
+    ok('paused and resumed by hand: back to automatic', told() === 'auto');
+    Date.now = realNow; st.touched = Date.now(); st.sayUntil = 0;
+    roll(1);
+    ok('the next row is a group', cur().kind === 'group');
     wheelOn.onPress();
     ok('gate off: the roller\'s press does nothing', st.group === null);
     wheelOn.onMenu();
@@ -80,7 +94,7 @@ const log = { info: (m) => logs.push(m), warn: (m) => logs.push('WARN ' + m) };
     ok('gate on: the menu button opens it', st.menuOpen && cur().key === 'highlight');
     await sleep(500);
     ok('gate on, menu open: the roller\'s file is kept fresh too', fresh('wheelgate.roll'));
-    roll(1);
+    roll(2);
     wheelOn.onPress();
     ok('gate on: the roller\'s press goes into the group', st.group !== null && st.menuOpen);
     const key = cur().key, was = values[key];

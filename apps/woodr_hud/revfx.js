@@ -11,7 +11,7 @@
  * The look is strip.js's: the band leaning right, white, yellow, red, a gap at every 1000 rpm, the numbers 1 to 7
  * over it (their shapes go once as a small picture: red channel the numbers, green the half-way ticks).
  *
- * Not yet seen on the car. If the renderer refuses the layer or its shader, `failed` is set and HUD goes back to
+ * On the car since 2026-12-27. If the renderer refuses the layer or its shader, `failed` is set and HUD goes back to
  * the picture for the rest of the run.
  */
 const { RPM_FULL, band, barMasks } = require('./strip');
@@ -61,6 +61,9 @@ void main() {
     gl_FragColor = vec4(c.rgb, c.a * u_on);
 }`;
 
+const LEAD = 0.65;          /* how much of the revs' own movement is guessed ahead: all of it overshoots at a lift */
+const STEPS = 6;           /* straight pieces a curve is sent as */
+
 const clamp01 = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
 
 class RevFx {
@@ -68,7 +71,7 @@ class RevFx {
         this.cr = cr; this.log = log; this.Canvas = Canvas;
         this.layer = 0; this.nums = 0; this.geom = ''; this.zone = ''; this.failed = false;
         this.anim = 0; this.blinkAnim = 0; this.blinking = false;
-        this.path = null;                 /* the keys last sent: { t, ms, a, b, c } fill at t, t+ms, t+2ms */
+        this.path = null;                 /* the keys last sent: { t, keys: [[ms, fill], ...] } */
         this.last = null; this.lastAt = 0; this.rate = 0; this.every = 0; this.n = 0; this.sent = 0;
         if (cr && cr.on) {
             cr.on('layer', (ref, state, why) => { if (ref === this.layer && state === 'error') this._fail('layer error' + (why ? ': ' + why : '')); });
@@ -86,11 +89,45 @@ class RevFx {
     at(now) {
         const p = this.path;
         if (!p) return this.shown === undefined ? 0 : this.shown;
-        const s = now - p.t;
-        if (s <= 0) return p.a;
-        if (s < p.ms) return p.a + (p.b - p.a) * s / p.ms;
-        if (s < 2 * p.ms) return p.b + (p.c - p.b) * (s - p.ms) / p.ms;
-        return p.c;
+        const s = now - p.t, k = p.keys;
+        if (s <= 0) return k[0][1];
+        for (let i = 1; i < k.length; i++) if (s < k[i][0]) return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * (s - k[i - 1][0]) / (k[i][0] - k[i - 1][0]);
+        return k[k.length - 1][1];
+    }
+    /** how fast the bar moves now (band lengths a ms), from the same keys */
+    speedAt(now) { return this.path ? (this.at(now + 8) - this.at(now)) / 8 : 0; }
+    /**
+     * A new report from the car. The bar leaves with the speed it already has and arrives, when the next report is
+     * due, where the revs are expected to be, moving as fast as they do: one curve after another without a corner.
+     * (0.10.0 joined straight lines and timed the reports by a 33 ms look at the value: the bar changed its speed
+     * at every report, "jumpy" on the car 2026-12-27.) If the next report is late the bar coasts to a stop.
+     */
+    _report(rpm, when, now, zones, span) {
+        const dt = when - this.lastAt, near = this.last !== null && dt > 15 && dt < 300;
+        if (near) { this.every = this.every ? this.every * 0.9 + dt * 0.1 : dt; this.n++; }
+        /* the reports' spacing shakes by the unit's load, the revs do not: the usual spacing counts for half */
+        let rate = near ? (rpm - this.last) / (dt * 0.5 + this.every * 0.5) : 0;                  /* rpm a ms */
+        if (Math.abs(rate) > 20) rate = 0;
+        /* the same direction: eased a little against the noise; turned round: the new one at once */
+        this.rate = near && rate * this.rate > 0 ? this.rate * 0.15 + rate * 0.85 : rate;
+        this.last = rpm; this.lastAt = when;
+        const T = Math.max(50, Math.min(180, Math.round(this.every || 100))), full = RPM_FULL;
+        const top = Math.max(rpm, zones.shift || full), lim = (v) => clamp01(Math.max(0, Math.min(top, v)) / full);
+        const still = Math.abs(this.rate) < 0.2, v = still ? 0 : this.rate * LEAD;
+        const p0 = this.at(now), v0 = this.speedAt(now) * T, p1 = lim(rpm + v * T), v1 = p1 * full >= top || p1 <= 0 ? 0 : v / full * T;
+        const keys = [[0, p0]];
+        for (let i = 1; i <= STEPS; i++) {
+            const u = i / STEPS, u2 = u * u, u3 = u2 * u;
+            const y = p0 * (2 * u3 - 3 * u2 + 1) + v0 * (u3 - 2 * u2 + u) + p1 * (3 * u2 - 2 * u3) + v1 * (u3 - u2);
+            keys.push([Math.round(T * u), Math.min(top / full, clamp01(y))]);
+        }
+        for (let i = 1; i <= 3; i++) { const u = i / 3; keys.push([Math.round(T * (1 + u)), Math.min(top / full, clamp01(p1 + v1 * (u - u * u / 2)))]); }
+        const px = (x) => Math.round(x * span), rest = px(p0);
+        if (this.path && keys.every((k) => px(k[1]) === rest) && px(this.at(now + 1000)) === rest) return;
+        this.anim = this.cr.animate(this.layer, { property: 'uniform', name: 'u_fill', anim: this.anim || undefined,
+            keys: keys.map((k) => k[0] + ':' + k[1].toFixed(4)).join(' ') }) || this.anim;
+        this.path = { t: now, keys: keys };
+        this.sent++;
     }
     hide() {
         if (this.layer && this.cr) { try { this.cr.drop(this.layer); } catch (e) { /* going */ } }
@@ -117,9 +154,9 @@ class RevFx {
     /**
      * g: the layer's place { x, y, w, h }; rpm: the car's latest engine speed (or the test's); zones: { yellow, red,
      * shift } rpm; flash: at the shift point. Called often (every 16 ms or so): a message goes only when the car
-     * reported a new value, the zones moved or the blink starts or stops.
+     * reported a new value, the zones moved or the blink starts or stops. at: when that value arrived (now, if absent).
      */
-    show(g, rpm, zones, flash, now) {
+    show(g, rpm, zones, flash, now, at) {
         if (this.failed || !this.cr) return false;
         const geom = JSON.stringify(g);
         if (geom !== this.geom) { const keep = this.at(now); this.hide(); this.shown = keep; this.geom = geom; if (!this._make(g)) return false; }
@@ -129,29 +166,7 @@ class RevFx {
             cr.uniform(this.layer, 'u_zone', [clamp01(zones.yellow / RPM_FULL), clamp01(zones.red / RPM_FULL), b.tall ? 1 : 0, RPM_FULL / 1000]);
             this.zone = zone;
         }
-        if (typeof rpm === 'number' && isFinite(rpm) && (rpm !== this.last || now - this.lastAt >= 500)) {
-            /* a new report: how fast the revs move, and how often reports come */
-            const dt = now - this.lastAt, near = this.last !== null && dt > 15 && dt < 300;
-            this.rate = near ? (rpm - this.last) * 1000 / dt : 0;
-            if (Math.abs(this.rate) > 8000) this.rate = 0;
-            if (near) { this.every = this.every ? this.every * 0.9 + dt * 0.1 : dt; this.n++; }
-            this.last = rpm; this.lastAt = now;
-            /* from where the bar is, to where the revs will be when the next report is due, then on a little
-             * more slowly in case that report is late; never past the shift point by a guess */
-            const ms = Math.max(40, Math.min(150, Math.round(this.every || 80)));
-            const top = Math.max(rpm, zones.shift || RPM_FULL);
-            const lead = Math.abs(this.rate) < 200 ? 0 : this.rate * ms / 1000;
-            const a = this.at(now);
-            const bTo = clamp01(Math.max(0, Math.min(top, rpm + lead * 0.6)) / RPM_FULL);
-            const cTo = clamp01(Math.max(0, Math.min(top, rpm + lead * 0.9)) / RPM_FULL);
-            const span = b.span, px = (v) => Math.round(v * span);
-            if (!this.path || px(a) !== px(bTo) || px(bTo) !== px(cTo) || px(this.path.c) !== px(cTo)) {
-                this.anim = cr.animate(this.layer, { property: 'uniform', name: 'u_fill', anim: this.anim || undefined,
-                    keys: '0:' + a.toFixed(4) + ' ' + ms + ':' + bTo.toFixed(4) + ' ' + 2 * ms + ':' + cTo.toFixed(4) }) || this.anim;
-                this.path = { t: now, ms: ms, a: a, b: bTo, c: cTo };
-                this.sent++;
-            }
-        }
+        if (typeof rpm === 'number' && isFinite(rpm) && (rpm !== this.last || now - this.lastAt >= 500)) this._report(rpm, at || now, now, zones, b.span);
         if (!!flash !== this.blinking) {
             this.blinking = !!flash;
             if (flash) this.blinkAnim = cr.animate(this.layer, { property: 'uniform', name: 'u_on', loop: true, interp: 'step', anim: this.blinkAnim || undefined, keys: '0:1 120:0 240:1' }) || this.blinkAnim;

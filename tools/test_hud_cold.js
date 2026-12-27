@@ -86,7 +86,7 @@ ok('rev bar: it never guesses past the limit, for long, from a glitch, or when t
     const falling = e.at(4700, 1090, 6800) < 4700 && e.at(4700, 1090, 6800) >= 0;
     return capped && stale && glitch && steady && falling && new S.Smooth().at(null, 1, 1) === null;
 })());
-ok('rev bar: the bar has its own timer at 30 a second and the slower one only says what to show', /const BAR_FPS = 30, BAR_MS = 33;/.test(hudMain) && /fps: BAR_FPS/.test(hudMain) && /barWant = \{ test: /.test(hudMain) && /\}, BAR_MS\);/.test(hudMain) && !/fps: 8, sampling/.test(hudMain));
+ok('rev bar: the bar has its own timer at 30 a second and the slower one only says what to show', /const BAR_FPS = 30, BAR_MS = 33, LOOK_MS = 12;/.test(hudMain) && /fps: BAR_FPS/.test(hudMain) && /barWant = \{ test: /.test(hudMain) && /\}, useFx\(\) \? LOOK_MS : BAR_MS\);/.test(hudMain) && !/fps: 8, sampling/.test(hudMain));
 
 console.log(failed ? 'FAILED: ' + failed : 'all ok');
 process.exit(failed ? 1 : 0);

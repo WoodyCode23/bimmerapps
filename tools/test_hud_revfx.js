@@ -53,11 +53,11 @@ t('a new report is one animation of u_fill, aimed ahead while the revs climb, ne
     const last = cr.calls.filter((c) => c[0] === 'animate').pop()[2];
     assert.strictEqual(last.property, 'uniform'); assert.strictEqual(last.name, 'u_fill');
     const keys = last.keys.split(' ').map((k) => k.split(':').map(Number));
-    assert.strictEqual(keys.length, 3); assert(keys[1][1] > rpm / 7200, 'aimed ahead'); assert(keys[2][1] >= keys[1][1]);
+    assert(keys.length <= 12); assert(keys[6][1] > rpm / 7200, 'aimed ahead'); for (let i = 1; i < keys.length; i++) { assert(keys[i][0] > keys[i - 1][0]); assert(keys[i][1] >= keys[i - 1][1] - 1e-4, 'climbs all the way'); }
     for (let i = 0; i < 10; i++) { now += 66; rpm = Math.min(7100, rpm + 400); fx.show(G, rpm, Z, false, now); }
     const k2 = cr.calls.filter((c) => c[0] === 'animate').pop()[2].keys.split(' ').map((k) => Number(k.split(':')[1]));
     k2.forEach((v) => assert(v <= Math.max(rpm, Z.shift) / 7200 + 1e-4));
-    assert(Math.abs(fx.at(now + 1000) - k2[2]) < 1e-4, 'it rests on the last key');
+    assert(Math.abs(fx.at(now + 1000) - k2[k2.length - 1]) < 1e-4, 'it rests on the last key');
 });
 t('the blink is one looping animation, and one stop', () => {
     const cr = fake(), fx = new RevFx(cr, log, Canvas);

@@ -144,7 +144,7 @@ function angleOf(value, max) {
     return SWEEP.from + (SWEEP.to - SWEEP.from) * f;
 }
 
-/** The digit codes the speed readout shows for km/h: right aligned, no leading zeros (10 is a blank). */
+/** The digit codes the speed readout shows (in either unit): right aligned, no leading zeros (10 is a blank). */
 function speedDigits(kmh) {
     const v = Math.max(0, Math.min(999, Math.round(kmh)));
     const h = Math.floor(v / 100), t = Math.floor(v / 10) % 10, u = v % 10;
@@ -199,6 +199,7 @@ class Theme {
     /** o: { ClusterRender, log, name }; draws nothing until show(true) */
     constructor(o) {
         this.ClusterRender = o.ClusterRender; this.log = o.log; this.name = o.name || 'woodr_cluster';
+        this.unit = o.unit || (() => 'kmh');           /* 'mph' or 'kmh': the car always sends km/h */
         this.cr = null; this.refs = []; this.needles = {}; this.digits = ''; this.gearKey = null;
         this.refs2 = {};
         this.t0 = process.hrtime();
@@ -221,12 +222,16 @@ class Theme {
         this.log.info('cluster: up (' + this.refs.length + ' layers, 4 shaders)');
     }
 
+    /** the dial's top and the readout in the chosen unit */
+    _mph() { return this.unit() === 'mph'; }
+    _speed(kmh) { return this._mph() ? kmh * 0.621371 : kmh; }
+
     _up() {
         const cr = this.cr, L = LAYOUT;
         const quad = (o) => { const r = cr.effect(o); if (r) this.refs.push(r); return r; };
         quad({ target: 'panel', klass: 'ambient', x: L.back.x, y: L.back.y, w: L.back.w, h: L.back.h, fs: BACK_FS });
         [['rev', L.rev], ['speed', L.speed]].forEach((pair) => {
-            const name = pair[0], g = pair[1], r = g.d / 2;
+            const name = pair[0], g = name === 'speed' && this._mph() ? Object.assign({}, pair[1], { max: 200, majors: 10 }) : pair[1], r = g.d / 2;
             const dial = quad({ target: 'panel', klass: 'content', z: 0, x: g.cx - r, y: g.cy - r, w: g.d, h: g.d, fs: DIAL_FS });
             cr.uniform(dial, 'u_a', [g.majors, g.minors, Math.min(2, g.redFrom / g.max), 0]);
             cr.uniform(dial, 'u_color', g.color);
@@ -258,8 +263,9 @@ class Theme {
         if (!this.cr || !d) return;
         if (typeof d.rpm === 'number' && this.needles.rev) this.needles.rev.set(d.rpm);
         if (typeof d.speed === 'number' && this.needles.speed) {
-            this.needles.speed.set(d.speed);
-            const dig = speedDigits(d.speed);
+            const v = this._speed(d.speed);
+            this.needles.speed.set(v);
+            const dig = speedDigits(v);
             if (dig.join() !== this.digits) { this.digits = dig.join(); this.cr.uniform(this.speedRef, 'u_d', dig); }
         }
         const g = gearCode(d.stage, d.gear);
