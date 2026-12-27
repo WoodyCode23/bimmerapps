@@ -61,11 +61,17 @@ function drawFrame(cv, w, h, colour) {
 
 async function background(bg) {
     const { log, settings } = bg;
-    const car = new Car(bg, ['rpm', 'gear']);
+    const car = new Car(bg, ['rpm', 'gear', 'speed']);
     /* the revs for the bar: the usual signal, or the display data's when that proves faster (rpmfast.js) */
     const revs = new RpmFast(log);
     revs.start(bg.signals).catch((e) => log.info('display data revs: ' + e));
-    if (car.onSample) car.onSample((d, t) => { if (d && typeof d.rpm === 'number') { revs.slow(d.rpm, t || Date.now()); warmupNewDrive(d.rpm); } }, () => {});
+    if (car.onSample) car.onSample((d, t) => {
+        /* called for a new speed too, with the revs as they were: only a changed value is a report */
+        if (!d) return;
+        const at = t || Date.now();
+        if (d.speed !== revs.kmh) revs.speed(d.speed, at);
+        if (typeof d.rpm === 'number') { if (d.rpm !== revs.usual) revs.slow(d.rpm, at); warmupNewDrive(d.rpm); }
+    }, () => {});
     /* "Pause Warm-Up" is for this drive: the head unit sleeps between drives and can go days without a restart, so
      * the pause ends when the engine starts after it has been off for DRIVE_GAP_MS (a stop at a light is shorter) */
     const DRIVE_GAP_MS = 10 * 60000;
