@@ -6,22 +6,27 @@
  *   real      what was measured on the owner's G80 in November 2026, with the Waze map up; a guess where nothing was
  *   bad       the same car on a bad day: every fault often enough to see within a minute or two
  *
+ * The 'measured' values were renewed from the logs of two drives, 2026-12-26 and 27 (medians; the bad day's map is the busiest
+ * tenth). The renderer held all apps to 2000 KB/s there, so of the map's 29 frames a second about 16 got through. HUD pop-ups: 8 in
+ * about 105 minutes of driving, gone after 0.8 s as a rule and 5 s at worst. No cluster restart in either log.
+ *
  * FIGURES says for every value of the real car where it comes from: 'measured' on the car, 'reported' upstream, or 'guess'. What the bad
  * day changes is made up, and shown as 'made worse'. A recording from the car should replace the guesses. The chances come from a seeded generator, so a run can be had again.
  */
 const FIGURES = [
     { key: 'lagMs', label: 'Engine to app, ms', real: 75, bad: 200, from: 'guess' },
-    { key: 'appearMs', label: 'Layers appear after, ms', real: [40, 190], bad: [190, 900], from: 'measured' },
-    { key: 'mapKB', label: 'Waze map, KB a frame', real: 180, bad: 400, from: 'guess' },
-    { key: 'mapFps', label: 'Waze map, frames a second', real: 29, bad: 29, from: 'measured' },
+    { key: 'appearMs', label: 'Layers appear after, ms', real: [13, 119], bad: [190, 900], from: 'measured' },
+    { key: 'linkKBs', label: 'Link to the cluster, KB a second', real: 2000, bad: 2000, from: 'measured' },
+    { key: 'mapKB', label: 'Waze map, KB a frame', real: 140, bad: 264, from: 'measured' },
+    { key: 'mapFps', label: 'Waze map, frames a second offered', real: 29, bad: 29, from: 'measured' },
     { key: 'popupMs', label: 'HUD taken by the menu button, ms', real: 700, bad: 700, from: 'measured' },
     { key: 'backMs', label: '...and given back after, ms', real: 1500, bad: 1500, from: 'reported' },
-    { key: 'popupEvery', label: 'Other HUD pop-ups, every s', real: 180, bad: 25, from: 'guess' },
+    { key: 'popupEvery', label: 'Other HUD pop-ups, every s', real: 780, bad: 25, from: 'measured' },
     { key: 'blankEvery', label: 'HUD blank, app not told, every s', real: 700, bad: 40, from: 'guess' },
     { key: 'blankMs', label: '...for, ms', real: [500, 5000], bad: [2000, 8000], from: 'guess' },
     { key: 'gapEvery', label: 'Car signals stop, every s', real: 0, bad: 30, from: 'guess' },
     { key: 'gapMs', label: '...for, ms', real: [500, 2000], bad: [500, 3000], from: 'guess' },
-    { key: 'restartEvery', label: 'Cluster restarts, every s', real: 0, bad: 150, from: 'guess' },
+    { key: 'restartEvery', label: 'Cluster restarts, every s', real: 0, bad: 150, from: 'measured' },
     { key: 'restartMs', label: '...dark for, ms', real: [8000, 60000], bad: [8000, 60000], from: 'reported' },
 ];
 const DROP_AFTER = 10000, DROP_FOR = 30000;                /* cluster-render before 0.8.18, as its change log says */
@@ -52,7 +57,7 @@ class Conditions {
         FIGURES.forEach((f) => { this.v[f.key] = this.name === 'perfect' ? 0 : f[this.name]; });
         if (typeof opt.lagMs === 'number' && isFinite(opt.lagMs)) this.v.lagMs = Math.max(0, Math.min(1000, opt.lagMs));
         const on = this.name !== 'perfect';
-        this.svc.setConditions(on ? { appear: () => this.pick('appearMs'), dropAfter: this.old ? DROP_AFTER : 0, dropFor: DROP_FOR,
+        this.svc.setConditions(on ? { budgetKBs: this.v.linkKBs, appear: () => this.pick('appearMs'), dropAfter: this.old ? DROP_AFTER : 0, dropFor: DROP_FOR,
             load: { bytes: this.v.mapKB * 1000, every: 1000 / this.v.mapFps }, say: (what, text) => this.tell(what, text) } : null);
         this.often('popupEvery', () => this.popup('a pop-up'));
         this.often('blankEvery', () => this.blank());

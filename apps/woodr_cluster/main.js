@@ -13,6 +13,9 @@ const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
 const Car = require('./kit/car');
 const { Theme } = require('./theme');
+const { SpaceTheme } = require('./theme_space');
+const { Canvas } = require('./kit/canvas');
+const { Trace } = require('./trace');
 
 let ClusterRender = null;
 try { ClusterRender = require('./kit/cluster_render_client').ClusterRender; } catch (e) { /* reported when the setting is turned on */ }
@@ -22,13 +25,21 @@ const W = 1600, H = 520;
 /** what the app does with or without its screen (autostart): reads the car, draws the cluster while the setting is on */
 async function background(bg) {
     const car = new Car({ log: bg.log, spec: bg.spec, settings: bg.settings, signals: bg.signals }, ['rpm', 'speed', 'gear'], {});
-    const theme = new Theme({ ClusterRender, log: bg.log, name: 'woodr_cluster', unit: () => bg.settings.get('speedUnit') });
-    const apply = () => theme.show(bg.settings.get('show') === true);
-    car.onSample((d) => theme.sample(d), () => {});
-    bg.settings.onChange((k) => { if (k === 'show') apply(); else if (k === 'speedUnit' && theme.on) { theme.show(false); apply(); } });
+    const o = { ClusterRender, Canvas, log: bg.log, name: 'woodr_cluster', unit: () => bg.settings.get('speedUnit') };
+    const themes = { space: new SpaceTheme(o), starter: new Theme(o) };
+    const bgm = { car, theme: themes.space };
+    /* one theme at a time: the other's layers come down first */
+    const apply = () => {
+        const want = themes[bg.settings.get('theme')] || themes.space;
+        if (want !== bgm.theme) { bgm.theme.show(false); bgm.theme = want; }
+        bgm.theme.show(bg.settings.get('show') === true);
+    };
+    const trace = new Trace(bg.dataDir, bg.log);
+    car.onSample((d) => { bgm.theme.sample(d); trace.sample(d); }, () => {});
+    bg.settings.onChange((k) => { if (k === 'show' || k === 'theme') apply(); else if (k === 'speedUnit' && bgm.theme.on) { bgm.theme.show(false); apply(); } });
     apply();
-    process.on('exit', () => theme.show(false));
-    return { car, theme };
+    process.on('exit', () => bgm.theme.show(false));
+    return bgm;
 }
 
 mgu.run({

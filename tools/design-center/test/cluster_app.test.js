@@ -30,6 +30,7 @@ const until = async (fn, ms, what) => { const end = Date.now() + (ms || 5000); w
         });
 
         await check('"Show my cluster" on: its layers come up on the panel, below 16 shaders, clear of the car\'s zones', async () => {
+            emu.send(JSON.stringify({ t: 'set', k: 'theme', v: 'starter' })); await wait(500);
             emu.send(JSON.stringify({ t: 'set', k: 'show', v: true }));
             await until(async () => (await mine()).length >= 7, 15000, 'layers');
             const l = await mine();

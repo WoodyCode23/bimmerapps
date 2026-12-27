@@ -43,7 +43,7 @@ const FS = 'precision mediump float;\nvoid main(){ gl_FragColor = vec4(1.0); }';
             svc.on('pixels', () => { got++; });
             const p = setInterval(() => c.pixels(r, null, px(200, 50)), 33); await wait(4000); clearInterval(p);
             const used = svc.spent.filter((s) => Date.now() - s[0] < 1000).reduce((a, s) => a + s[1], 0);
-            if (used > 5200000 || used < 3500000) throw new Error('link use ' + used);
+            if (used > 2200000 || used < 1300000) throw new Error('link use ' + used);
             if (got < 40) throw new Error('only ' + got + ' of our writes in 4 s');
             if (!svc.tick().clients[0].held) throw new Error('no holds counted');
             await end();

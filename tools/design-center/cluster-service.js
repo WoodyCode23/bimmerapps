@@ -54,7 +54,7 @@ class ClusterService extends EventEmitter {
         o = o || {};
         this.path = o.path;
         this.targets = o.targets || TARGETS;
-        this.budgetKBs = o.budgetKBs === undefined ? 5000 : o.budgetKBs;
+        this.budgetKBs = this.ownBudgetKBs = o.budgetKBs === undefined ? 5000 : o.budgetKBs;
         this.layers = new Map();                  /* id -> layer (image, effect, text) */
         this.assets = new Map();                  /* id -> asset */
         this.values = new Map();                  /* id -> shared value */
@@ -152,6 +152,7 @@ class ClusterService extends EventEmitter {
     setConditions(c) {
         Object.keys(this.map).forEach((t) => clearTimeout(this.map[t].timer));
         this.cond = c; this.map = {};
+        this.budgetKBs = c && c.budgetKBs ? c.budgetKBs : this.ownBudgetKBs;
         this.load = c && c.load ? { every: c.load.every, bytes: c.load.bytes, next: Date.now(), dirty: false, lastAt: 0 } : null;
         this._restate();
     }

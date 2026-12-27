@@ -24,7 +24,7 @@ nothing listens beyond 127.0.0.1. Nothing here talks to the car.
 - **Cluster and HUD: a stand-in.** `cluster-service.js` speaks the cluster renderer's protocol (version 1), written
   from its published protocol and source, and the page draws the result with WebGL (`web/design-center/gl.js`). Exact:
   the protocol's limits and refusal wording (layer, asset, uniform, animation and key counts, the 64 KB shader), the
-  stacking order (class, z, newest), the frame caps, the 5,000 KB/s upload budget, the key sampling of eased
+  stacking order (class, z, newest), the frame caps, the upload budget (5,000 KB/s, or the 2,000 a real car was held to), the key sampling of eased
   curves, the placement of a quad (`v_uv` 0,0 at the top-left, pivot, rotate) and the blend presets.
   A stand-in: the GPU (your browser's WebGL, not the cluster's), the HUD's windscreen look, timing of a shader
   compile, and how an animation and the upload pacing are played (see below).
