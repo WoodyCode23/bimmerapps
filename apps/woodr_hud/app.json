@@ -2,7 +2,7 @@
   "id": "woodr_hud",
   "title": "HUD",
   "description": "A menu on the head-up display worked from the steering wheel: every app's switches and choices in one roller, and a press changes one while the menu stays open. A rev bar across the top of the display that changes colour and blinks at the shift point, and the song CarPlay is playing with its time left. Read-only: signals in, pixels out.",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "vendor": "custom",
   "loggingId": "OAAE",
   "iconGlyph": "live_data",
@@ -13,10 +13,6 @@
   "signals": {
     "de.bmw.infotainment.vehicle.CDS": {
       "statusEngineSpeed2": "rs"
-    },
-    "de.bmw.infotainment.vehicle.Vehicle2": {
-      "_optional": "the road speed, which comes more often than the revs and moves the rev bar between them",
-      "statusCarSpeed2": "rs"
     },
     "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {
       "_optional": "the wheel's menu button and right roller that work the HUD menu",

@@ -61,7 +61,9 @@ void main() {
     gl_FragColor = vec4(c.rgb, c.a * u_on);
 }`;
 
-const LEAD = 0.65;          /* how much of the revs' own movement is guessed ahead: all of it overshoots at a lift */
+const MIN_GAP_MS = 25;     /* two values closer than this (a speed and an engine speed together) count as one */
+const LEAD = 0.9;          /* how much of the revs' own movement is guessed ahead: with less, a steady pull lags and steps */
+const RATE_MS = 50;        /* how long the revs' own speed is averaged over */
 const STEPS = 6;           /* straight pieces a curve is sent as */
 
 const clamp01 = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
@@ -108,10 +110,11 @@ class RevFx {
         /* the reports' spacing shakes by the unit's load, the revs do not: the usual spacing counts for half */
         let rate = near ? (rpm - this.last) / (dt * 0.5 + this.every * 0.5) : 0;                  /* rpm a ms */
         if (Math.abs(rate) > 20) rate = 0;
-        /* the same direction: eased a little against the noise; turned round: the new one at once */
-        this.rate = near && rate * this.rate > 0 ? this.rate * 0.15 + rate * 0.85 : rate;
+        /* eased by time, not by count: values 30 ms apart each count for less than ones 110 ms apart */
+        const w = near ? 1 - Math.exp(-dt / RATE_MS) : 1;
+        this.rate = this.rate * (1 - w) + rate * w;
         this.last = rpm; this.lastAt = when;
-        const T = Math.max(50, Math.min(180, Math.round(this.every || 100))), full = RPM_FULL;
+        const T = Math.max(120, Math.min(180, Math.round(this.every || 100))), full = RPM_FULL;
         const top = Math.max(rpm, zones.shift || full), lim = (v) => clamp01(Math.max(0, Math.min(top, v)) / full);
         const still = Math.abs(this.rate) < 0.2, v = still ? 0 : this.rate * LEAD;
         const p0 = this.at(now), v0 = this.speedAt(now) * T, p1 = lim(rpm + v * T), v1 = p1 * full >= top || p1 <= 0 ? 0 : v / full * T;
@@ -166,7 +169,7 @@ class RevFx {
             cr.uniform(this.layer, 'u_zone', [clamp01(zones.yellow / RPM_FULL), clamp01(zones.red / RPM_FULL), b.tall ? 1 : 0, RPM_FULL / 1000]);
             this.zone = zone;
         }
-        if (typeof rpm === 'number' && isFinite(rpm) && (rpm !== this.last || now - this.lastAt >= 500)) this._report(rpm, at || now, now, zones, b.span);
+        if (typeof rpm === 'number' && isFinite(rpm) && (this.last === null || (rpm !== this.last && now - this.lastAt >= MIN_GAP_MS) || now - this.lastAt >= 500)) this._report(rpm, at || now, now, zones, b.span);
         if (!!flash !== this.blinking) {
             this.blinking = !!flash;
             if (flash) this.blinkAnim = cr.animate(this.layer, { property: 'uniform', name: 'u_on', loop: true, interp: 'step', anim: this.blinkAnim || undefined, keys: '0:1 120:0 240:1' }) || this.blinkAnim;
