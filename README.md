@@ -71,6 +71,7 @@ makes the package.
 
 | Component | For | Without it |
 |---|---|---|
+| `woodr-dashrec` | Dashcam: continuous recording, one minute files cut from the camera stream with nothing missing between them (needs `woodr-dashkeep`; not yet tried on a car) | Dashcam saves clips instead, with a short gap between them |
 | `woodr-dashkeep` | Dashcam: keeps clips on the car and clears the oldest when its space is used | Dashcam still saves clips and copies them to a stick |
 | `woodr-link` | Link: Tailscale's daemon, held to the car policy. Installs from the Store as the tool "Woody Link service" | Link shows that its service is missing |
 | `woodr-wheelgate` | HUD: keeps the wheel's menu button and roller from opening the car's own list while HUD's menu is up. Installs from the Store as the tool "Wheel gate", beside the stock controller gate | HUD works; the car's list opens alongside it |

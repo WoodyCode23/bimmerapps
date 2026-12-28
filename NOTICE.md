@@ -28,6 +28,7 @@ author gave it:
 |---|---|---|
 | `kit/` (the app kit) | cauliflowermossgrape, [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) | MIT |
 | `kit/renderd/` (the screen renderer) | cauliflowermossgrape, IterioDev, display-bridge authors | GPL-3.0-or-later, with MIT parts (see the licence files in that folder) |
+| `components/woodr-dashrec/native/camtap.c`: how to join the car's media bus as one more receiver (written anew from their source) | Robert Nisipeanu, waze-on-cluster in [idrive-apps](https://github.com/robertnisipeanu/idrive-apps); the camera's stream number from [Side View Dual](https://github.com/zhangwk/idrive7-mgu-sideview-dual) | GPL-3.0-or-later |
 | `cluster_render_client.js` in several apps | Robert Nisipeanu, [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) | MPL-2.0 |
 | Files derived from the upstream Redline app (they say so in their header) | cauliflowermossgrape | MPL-2.0 |
 | `qrcode.js` | Kazuhiko Arase | MIT |

@@ -22,6 +22,7 @@
  *       a code on this screen, then the clips from the car and the stick, each rewrapped to MP4 for the phone. See
  *       phone.js, rewrap.js and docs/dashcam-phone.md. It reads clips and writes nothing to them.
  *
+ * CONTINUOUS  With "Continuous recording" and the tool woodr-dashrec, one minute files with no hole between them.
  * SOUND  With "Record the sound" on, the cabin microphone's sound of each clip is kept as a WAV beside it (sound.js).
  *
  * Every command goes to BMW's camera / video services (the same calls BMW's Drive Recorder makes); none to a
@@ -65,8 +66,38 @@ async function background(bg) {
 
     const allowed = () => settings.get('allow') === true;
     const len = new Length(() => settings.get('length'), () => ({ past: Number(settings.get('past')) || 20, future: Number(settings.get('future')) || 20 }), log);
-    const sound = new Sound({ dir: path.join(bg.dataDir, 'sound'), log: log, on: () => settings.get('sound') === true && st.loop && (rec.status === 'RECORDING' || rec.status === 'STORING' || Date.now() - rec.since < 10000) });
+    const sound = new Sound({ dir: path.join(bg.dataDir, 'sound'), log: log, on: () => settings.get('sound') === true && st.loop && (!!cont.live() || rec.status === 'RECORDING' || rec.status === 'STORING' || Date.now() - rec.since < 10000) });
     sound.start();
+
+    /* ---- continuous recording: the tool woodr-dashrec writes the files, this asks for it and keeps the cameras on ----
+     * When its files do not come (tool not installed, no stream) for 45 s, the clip loop below does the work instead. */
+    const CONT_WAIT_MS = 45000;
+    const cont = {
+        asked: 0, seenCurrent: '', seenLast: null, liveAt: 0, told: '',
+        on() { return st.loop && allowed() && settings.get('continuous') === true; },
+        report() { const r = shared.read('dashcam.recording.json', 6000); return r && r.state ? r : null; },
+        live() { const r = this.on() ? this.report() : null; return r && r.state === 'recording' && r.current ? r : null; },
+        /** the clip loop stays out of the way: files are coming, or may still come */
+        leads() { return this.on() && (Date.now() - Math.max(this.liveAt, this.asked) < CONT_WAIT_MS); },
+        tick() {
+            const now = Date.now(), on = this.on(), r = on ? this.report() : null;
+            if (on && !this.asked) this.asked = now;
+            if (on || this.asked) shared.write('dashcam.rec.json', { on: on, seconds: 60, tz: new Date().getTimezoneOffset() });
+            if (!on) { this.asked = 0; this.liveAt = 0; this.told = ''; this.seenCurrent = ''; return; }
+            const say = !r ? 'the recorder tool is not running' : r.state === 'recording' ? 'recording' : 'waiting' + (r.note ? ': ' + r.note : '');
+            if (say !== this.told) { this.told = say; log.info('continuous: ' + say); }
+            if (r && r.state === 'recording') this.liveAt = now;
+            else if (r && !this.leads() && now - this.asked > CONT_WAIT_MS && now % 60000 < 1000) log.info('continuous: no files, saving clips instead');
+            if (r && r.state !== 'recording' && rec.canHold()) rec.hold();
+            if (!r) return;
+            const last = r.last ? r.last.name : '';
+            if (this.seenLast !== null && last && last !== this.seenLast && !r.last.failed) { log.info('continuous: ' + last + ' ' + r.last.seconds + ' s, ' + r.fps + ' pictures/s, packets lost ' + r.lost + (r.last.missing ? ', left out ' + r.last.missing : '')); sound.save(last, r.last.at + r.last.seconds * 1000, r.last.seconds); }
+            this.seenLast = last;
+            if (r.current && r.current !== this.seenCurrent) { this.seenCurrent = r.current; if (hl.next && now - hl.next < 30000) { hlAdd(r.current, hl.next); hl.next = 0; } }
+        },
+    };
+    const contTimer = setInterval(() => { try { cont.tick(); } catch (e) { log.warn('continuous: ' + e); } }, 1000);
+    if (contTimer.unref) contTimer.unref();
     async function save(past, future, active) {
         if (!allowed()) { st.lastError = 'Camera commands are off (Settings)'; return; }
         /* one save at a time, and none right after another (the status takes a moment to say STORING) */
@@ -82,7 +113,7 @@ async function background(bg) {
 
     /* the loop: one clip of (past + future) s every (past + future) s while the buffer records */
     const loopTimer = setInterval(() => {
-        if (!st.loop || !allowed() || rec.status !== 'RECORDING') return;
+        if (!st.loop || !allowed() || rec.status !== 'RECORDING' || cont.leads()) return;
         const next = len.next(), past = next.past, future = next.future;
         /* Save as soon as the buffer holds `past` seconds since it last (re)started: the clip then begins where
          * the previous one ended, and the only time lost is the buffer's own restart (0.2-0.4 s measured). */
@@ -98,7 +129,7 @@ async function background(bg) {
     /* after a head-unit start BMW's recorder app is not running and the buffer stays IDLE: wake it ourselves, only
      * with the loop on, camera commands allowed and the engine running, after 20 s of IDLE (BMW's app needs about 1 s) */
     const wakeTimer = setInterval(() => {
-        if (!st.loop || !allowed() || settings.get('wake') === false) return;
+        if (!st.loop || !allowed() || settings.get('wake') === false || cont.leads()) return;
         /* once this app has woken it, BMW's app is not there to do it after each store: do not wait 20 s every time */
         if (rec.canWake(rec.selfWoke ? 2500 : 20000)) rec.wake().catch(() => {});
     }, 500);
@@ -117,6 +148,16 @@ async function background(bg) {
         const now = Date.now();
         if (now - hl.lastAt < 3000) return 'Already marked';
         hl.lastAt = now;
+        const c = cont.live();
+        if (c) {
+            /* the file being written, and its neighbour when the moment is within 20 s of either end */
+            hlAdd(c.current, now);
+            if (now - c.since < 20000 && c.last && c.since - (c.last.at + c.last.seconds * 1000) < 2000) hlAdd(c.last.name, now);
+            hl.next = c.seconds * 1000 - (now - c.since) < 20000 ? now : 0;
+            st.hlNote = 'Highlight marked'; st.hlNoteAt = now;
+            shared.write('dashcam.highlighted.json', { from: from || 'app', count: hl.list.length, ok: true });
+            return st.hlNote;
+        }
         /* the clip being stored now holds this moment; so does one that finished in the last few seconds */
         const last = rec.lastBase ? path.basename(rec.lastBase) : (hl.prev && now - hl.prevAt < 6000 ? hl.prev : '');
         if (last) hlAdd(last, now);
@@ -197,7 +238,7 @@ async function background(bg) {
         /* the keeper's copy of a clip first (it stays when the stock app drops its own), then the stock folder's */
         const seen = {}, todo = [];
         clips(KEPT).concat(clips()).forEach((c) => { if (!seen[c.name]) { seen[c.name] = true; todo.push(c); } });
-        todo.filter((c) => c.name !== busy && c.files >= 3).sort((a, b) => (a.name < b.name ? -1 : 1)).forEach((c) => {
+        todo.filter((c) => c.name !== busy && c.files >= (c.dir.indexOf(KEPT) === 0 ? 1 : 3)).sort((a, b) => (a.name < b.name ? -1 : 1)).forEach((c) => {
             const kept = c.dir.indexOf(KEPT) === 0;
             if (have[c.name]) { onStick(c.name); if (kept && moveOn()) keep.drop(c.name); return; }       /* on the stick already */
             if (usb.queue.length >= 12) return;                                          /* the rest at the next pass */
@@ -261,8 +302,8 @@ async function background(bg) {
     }, 1000);
     if (phoneTimer.unref) phoneTimer.unref();
 
-    process.on('exit', () => { clearInterval(phoneTimer); clearInterval(quietTimer); sound.stop(); try { phone.stop(); } catch (e) { /* leaving */ } clearInterval(loopTimer); clearInterval(usbTimer); clearInterval(keepTimer); clearInterval(hlTimer); rec.stop(); usb.stop(); });
-    return { rec: rec, st: st, save: save, allowed: allowed, usb: usb, usbTest: usbTest, keep: keep, highlight: highlight, hl: hl, phone: phone, openPhone: openPhone, closePhone: closePhone };
+    process.on('exit', () => { clearInterval(phoneTimer); clearInterval(quietTimer); clearInterval(contTimer); sound.stop(); try { phone.stop(); } catch (e) { /* leaving */ } clearInterval(loopTimer); clearInterval(usbTimer); clearInterval(keepTimer); clearInterval(hlTimer); rec.stop(); usb.stop(); });
+    return { rec: rec, st: st, cont: cont, save: save, allowed: allowed, usb: usb, usbTest: usbTest, keep: keep, highlight: highlight, hl: hl, phone: phone, openPhone: openPhone, closePhone: closePhone };
 }
 
 mgu.run({
@@ -315,6 +356,7 @@ mgu.run({
             kv('Cameras', rec.icamState ? rec.icamState.application + ' / persp ' + rec.icamState.perspective : '?', 128);
             kv('Last store took', rec.lastStoreMs !== null ? (rec.lastStoreMs / 1000).toFixed(1) + ' s' : '-', 156);
             kv('Not buffering after', rec.lastGapMs !== null ? (rec.lastGapMs / 1000).toFixed(1) + ' s' : '-', 184);
+            if (settings.get('continuous') === true) { const c = bgm.cont.on() ? bgm.cont.report() : null; kv('Continuous', !bgm.cont.on() ? 'loop is off' : !c ? 'recorder tool missing' : c.state + (c.state === 'recording' ? ', ' + c.fps + '/s, lost ' + c.lost : ''), 212); }
             if (rec.error) cv.text(rec.error.slice(0, 70), 48, 210, 18, t.warn);
             cv.text('What happened', 48, 246, 19, t.dim);
             rec.timeline.slice(-7).reverse().forEach((e, i) => {
@@ -330,7 +372,7 @@ mgu.run({
             button(cv, t, 828, 96, 360, hlFresh ? st.hlNote.slice(0, 26) : 'Highlight this clip' + (bgm.hl.list.length ? '  (' + bgm.hl.list.length + ')' : ''), hlFresh, 'highlight', () => { bgm.highlight('app'); return render(); });
             button(cv, t, 1200, 96, 352, 'Save 10+10 s (test)', false, 'saveA', () => { bgm.save(10, 10, true); return render(); });
             button(cv, t, 1200, 160, 352, 'Send clips to my phone', false, 'phone', () => { bgm.openPhone(); return render(); });
-            button(cv, t, 828, 160, 360, 'Loop: ' + (st.loop ? 'ON  (' + ((Number(settings.get('past')) || 20) + (Number(settings.get('future')) || 20)) + ' s clips)' : 'off'), st.loop, 'loop',
+            button(cv, t, 828, 160, 360, (settings.get('continuous') === true ? 'Continuous: ' + (st.loop ? 'ON' : 'off') : 'Loop: ' + (st.loop ? 'ON  (' + ((Number(settings.get('past')) || 20) + (Number(settings.get('future')) || 20)) + ' s clips)' : 'off')), st.loop, 'loop',
                 () => { const on = !st.loop; settings.set('loop', on); ctx.log.info('loop ' + (on ? 'ON' : 'off')); return render(); });
             /* the USB stick */
             const d = usb.device, usbSet = settings.get('usb') === true;

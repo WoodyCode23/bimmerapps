@@ -1,0 +1,18 @@
+# Continuous dash cam recording (recorder.js): idle until the Dashcam app asks.
+[Unit]
+Description=BimmerApps Dashcam: continuous recording
+RequiresMountsFor=/var/opt
+After=local-fs.target media-bus.service woodr-dashkeep.service
+
+[Service]
+User=root
+ExecStart=/usr/bin/env node /var/opt/woodr-dashrec/current/recorder.js
+Restart=always
+RestartSec=10
+Nice=5
+MemoryMax=160M
+TimeoutStopSec=6
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=oapcontroller.service

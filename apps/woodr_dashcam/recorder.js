@@ -160,6 +160,21 @@ class Recorder extends EventEmitter {
         } finally { this._waking = false; }
     }
 
+    /** the cameras' stream kept on without the video buffer (continuous recording). Never over a parking view. */
+    canHold() {
+        const now = Date.now(), app = this.icamState ? this.icamState.application : 'OFF';
+        return !!this.icam && !this._waking && typeof this.rpm === 'number' && this.rpm >= RPM_RUNNING && now - (this.lastHoldAt || 0) >= 15000 && (app === 'OFF' || app === 'DR_STANDBY' || app === 'DR_ACTIVE');
+    }
+    async hold() {
+        this.lastHoldAt = Date.now();
+        try {
+            await this._attach();
+            if (this.cookie === -1) throw new Error('no camera client');
+            await this.signals.call(this.icam, 'changeState', { cookie: this.cookie, desiredState: { application: 'DR_STANDBY', mode: 'MODE_MOSAIK', perspective: ALL_CAMERAS } }, 5000);
+            return true;
+        } catch (e) { this.log.warn('dashcam: cameras not kept on: ' + String(e && e.message || e)); return false; }
+    }
+
     async stop() {
         if (this.cookie !== -1 && this.icam) {
             try { await this.signals.call(this.icam, 'clientDetach', { cookie: this.cookie }, 3000); } catch (e) { /* leaving */ }
