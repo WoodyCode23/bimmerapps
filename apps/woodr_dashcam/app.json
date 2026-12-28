@@ -1,8 +1,8 @@
 {
   "id": "woodr_dashcam",
   "title": "Dashcam",
-  "description": "BMW's drive recorder as a loop dash cam: while driving it keeps saving clips of all cameras and copies each one to a USB stick, oldest clips making room. A lab view shows the video buffer live and times every save. Needs BMW's Drive Recorder switched on.",
-  "version": "0.4.4",
+  "description": "BMW's drive recorder as a loop dash cam: while driving it keeps saving clips of all cameras and copies each one to a USB stick, oldest clips making room. A lab view shows the video buffer live and times every save. The Send clips to my phone button opens, for 10 minutes and behind a code, a page an iPhone on wireless CarPlay can open to download clips as MP4. Needs BMW's Drive Recorder switched on. Contains the MPEG-TS to MP4 rewrapper from chyiz/idrive7-dashcam-sender (GPL-3.0-only), so this app is under GPL-3.0.",
+  "version": "0.5.0",
   "vendor": "custom",
   "loggingId": "OAAF",
   "iconGlyph": "live_data",
@@ -65,6 +65,10 @@
           "Highlight this clip"
         ],
         [
+          "BTN_PAGE",
+          "Send clips to my phone"
+        ],
+        [
           "BTN_SETTINGS",
           "Settings"
         ]
@@ -72,6 +76,13 @@
     }
   ],
   "settings": [
+    {
+      "key": "phone",
+      "label": "Send clips to my phone (opens a page for 10 minutes; switches itself off)",
+      "type": "bool",
+      "default": false,
+      "hud": false
+    },
     {
       "key": "allow",
       "label": "Allow camera commands",

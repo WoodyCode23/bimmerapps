@@ -32,6 +32,8 @@ const { Waze } = require('./waze');
 const { Song } = require('./song');
 const { Smooth, barDirty, rowsOf, SEEN, MARKS, MARK_LABEL, MARKBAR, markAt, markStep, drawMark, GEAR, gearText, drawGear, coldZones, drawBar, barFill, drawSong, drawCard, CARD, PLACES } = require('./strip');
 const shared = require('./shared');
+const { RevFx } = require('./revfx');
+const { RpmFast } = require('./rpmfast');
 const fs = require('fs');
 const path = require('path');
 const hudlink = require('./kit/hudlink');
@@ -60,11 +62,28 @@ function drawFrame(cv, w, h, colour) {
 async function background(bg) {
     const { log, settings } = bg;
     const car = new Car(bg, ['rpm', 'gear']);
+    /* the revs for the bar: the usual signal, or the display data's when that proves faster (rpmfast.js) */
+    const revs = new RpmFast(log);
+    revs.start(bg.signals).catch((e) => log.info('display data revs: ' + e));
+    if (car.onSample) car.onSample((d, t) => { if (d && typeof d.rpm === 'number') { if (d.rpm !== revs.usual) revs.slow(d.rpm, t || Date.now()); warmupNewDrive(d.rpm); } }, () => {});
+    /* "Pause Warm-Up" is for this drive: the head unit sleeps between drives and can go days without a restart, so
+     * the pause ends when the engine starts after it has been off for DRIVE_GAP_MS (a stop at a light is shorter) */
+    const DRIVE_GAP_MS = 10 * 60000;
+    let ranAt = 0;
+    function warmupNewDrive(rpm) {
+        if (rpm <= 400) return;
+        const now = Date.now(), gap = ranAt && now - ranAt > DRIVE_GAP_MS;
+        ranAt = now;
+        if (gap && st.warmup === 'hide') { st.warmup = 'auto'; shared.write('hud.json', { warmup: 'auto' }); log.info('warm-up: a new drive, no longer paused'); }
+    }
     const waze = new Waze(log);
     const st = { menuOpen: false, at: 0, group: null, sels: {}, gateOffUntil: 0, say: '', sayUntil: 0, pending: null, openedAt: 0, warmup: 'auto', shiftOn: settings.get('shift') !== false, stage: '', box: null, lastPick: '' };
     const cr = ClusterRender ? new ClusterRender(APP_ID) : null;
     if (cr) {
         cr.on('layer', (ref, s, why) => log.info('hud layer ' + ref + ': ' + s + (why ? ' (' + why + ')' : '')));
+        /* the renderer keeps an app that made the cluster restart twice off the displays until the next ignition cycle */
+        cr.on('quarantine', (why) => { if (why) log.warn('hud: kept off the displays until the next ignition cycle: ' + why); });
+        cr.on('budget', (cap, max, why) => log.info('hud: upload cap ' + cap + ' of ' + max + ' KB/s' + (why ? ' (' + why + ')' : '')));
         cr.connect();
     } else log.warn('cluster_render_client missing');
     let menuLayer = 0, frameLayer = 0, frameKey = '', frameVisible = false;
@@ -108,7 +127,7 @@ async function background(bg) {
         const list = [];
         const row = (g, app) => (x) => list.push({ g: g, app: app, key: x.key, label: x.label, kind: x.type, value: x.value, options: x.options });
         hudlink.offered(bg.spec && bg.spec.settings, settings).forEach(row('HUD', null));
-        list.push({ g: 'Quick actions', app: null, key: 'warmup', kind: 'action', label: 'Warm-Up', value: st.warmup === 'hide' ? 'Hidden' : 'Shown' });
+        list.push({ g: 'Quick actions', app: null, key: 'warmup', kind: 'action', label: 'Warm-Up, this drive', value: st.warmup === 'hide' ? 'Paused' : 'On' });
         list.push({ g: 'Quick actions', app: null, key: 'waze', kind: 'action', label: 'Waze map', value: SIZES[sizeAt()][0] });
         list.push({ g: 'Quick actions', app: null, key: 'ambient', kind: 'action', label: 'Ambient colour', value: 'Next' });
         list.push({ g: 'Quick actions', app: null, key: 'test', kind: 'action', label: 'Test the rev bar', value: 'Run' });
@@ -141,6 +160,7 @@ async function background(bg) {
             const seen = mk.sight ? SEEN.map((k) => ({ g: 'Menu', app: null, key: 'see:' + k, kind: 'action', label: 'I see: ' + MARK_LABEL[k].toLowerCase(), value: 'Mark' })) : [];
             list = [{ g: 'Menu', app: null, key: 'highlight', kind: 'action', label: 'Highlight this clip', value: 'Mark' }]
                 .concat(seen)
+                .concat([{ g: 'Menu', app: null, key: 'warmup', kind: 'action', label: st.warmup === 'hide' ? 'Resume Warm-Up' : 'Pause Warm-Up this drive', value: st.warmup === 'hide' ? 'Resume' : 'Pause' }])
                 .concat(groups.map((g) => ({ g: 'Menu', app: null, key: 'group ' + g, kind: 'group', label: g, group: g, value: every.filter((it) => it.g === g).length })))
                 .concat([{ g: 'Menu', app: null, key: 'close', kind: 'close', label: 'Close', value: '' }]);
         } else {
@@ -209,7 +229,7 @@ async function background(bg) {
         if (key.indexOf('see:') === 0) { sendSight(key.slice(4)); return; }
         if (key === 'unmark') { mk.kind = ''; mk.n++; shared.write('hud.scoutmark.json', { n: process.pid + '-' + mk.n, undo: true }); mk.undoUntil = 0; say('Mark taken back'); log.info('mark: undo asked'); return; }
         if (key === 'highlight') { highlight(); return; }
-        if (key === 'warmup') { st.warmup = st.warmup === 'hide' ? 'show' : 'hide'; shared.write('hud.json', { warmup: st.warmup }); say('Warm-Up: ' + (st.warmup === 'hide' ? 'hidden for this drive' : 'shown')); }
+        if (key === 'warmup') { st.warmup = st.warmup === 'hide' ? 'auto' : 'hide'; shared.write('hud.json', { warmup: st.warmup }); say('Warm-Up: ' + (st.warmup === 'hide' ? 'paused for this drive' : 'on again')); }
         else if (key === 'shift') { st.shiftOn = !st.shiftOn; settings.set('shift', st.shiftOn); }
         else if (key === 'waze') { sizeIx = (sizeIx + 1) % SIZES.length; waze.setSize(SIZES[sizeIx][1]).catch(() => {}); say('Waze map: ' + SIZES[sizeIx][0]); }
         else if (key === 'test') { st.testUntil = Date.now() + 6500; say('Rev bar test running'); }
@@ -405,15 +425,23 @@ async function background(bg) {
 
     /* ---------- rev bar and song line ---------- */
     const place = () => PLACES[settings.get('place') === 'slot' ? 'slot' : 'top'];
-    const BAR_FPS = 30, BAR_MS = 33;
+    const BAR_FPS = 30, BAR_MS = 33, LOOK_MS = 12;      /* the shader bar only looks for a new value: quick looks cost nothing */
     let barZone = '', barFilled = -1;
     let barWant = null;          /* what the bar should show now: { test: rpm or null, flash }, or null for no bar */
     const smooth = new Smooth();
     let rateSaid = 0;
-    function hideBar() { if (barLayer && cr) { cr.drop(barLayer); } barLayer = 0; barKey = ''; barGeom = ''; barVisible = false; }
-    function showBar(rpm, blink) {
+    let revfx = null;            /* the bar drawn by the cluster itself (revfx.js); the picture below is the fallback */
+    const useFx = () => settings.get('barDraw') !== 'picture' && !(revfx && revfx.failed);
+    function hidePicture() { if (barLayer && cr) { cr.drop(barLayer); } barLayer = 0; barKey = ''; barGeom = ''; barVisible = false; }
+    function hideBar() { hidePicture(); if (revfx) revfx.hide(); }
+    function showBar(rpm, blink, at) {
         /* the band with its numbers; where the song is shown as a line in the row above it, the band alone */
         const p = place(), g = p.barSlim && settings.get('song') !== false && settings.get('songLook') === 'line' ? p.barSlim : p.bar, geom = JSON.stringify(g);
+        if (useFx()) {
+            if (!revfx) revfx = new RevFx(cr, log, Canvas);
+            hidePicture();
+            if (revfx.show(g, rpm, zonesNow(), blink, Date.now(), at)) return;
+        } else if (revfx) revfx.hide();
         if (geom !== barGeom) { hideBar(); barGeom = geom; }
         if (!barLayer) {
             barLayer = cr.image({ target: 'hud', klass: 'overlay', z: 7, x: g.x, y: g.y, w: g.w, h: g.h, iw: g.w, ih: g.h, fps: BAR_FPS, sampling: 'nearest' });
@@ -549,12 +577,15 @@ async function background(bg) {
         try {
             if (!cr || !barWant) return;
             const d = car.data ? car.data() : car.live, now = Date.now();
-            const rpm = d && typeof d.rpm === 'number' ? d.rpm : null;
+            const best = useFx() ? revs.get(now) : null;
+            const rpm = best && d && !d.demo ? best.rpm : d && typeof d.rpm === 'number' ? d.rpm : null;
             if (barWant.test === null && rpm === null) return;
-            showBar(barWant.test !== null ? barWant.test : smooth.at(rpm, now, zonesNow().shift), barWant.flash);
+            /* the shader bar takes the car's own value (the cluster moves it between reports); the picture takes the guess */
+            showBar(barWant.test !== null ? barWant.test : useFx() ? rpm : smooth.at(rpm, now, zonesNow().shift), barWant.flash, best ? best.at : now);
+            if (revfx && revfx.n >= 200 && useFx() && now - rateSaid > 600000) { rateSaid = now; log.info('rev bar: the car reports engine speed every ' + Math.round(revfx.every) + ' ms; ' + revfx.sent + ' moves sent to the cluster, which draws them'); }
             if (smooth.n >= 200 && now - rateSaid > 600000) { rateSaid = now; log.info('rev bar: the car reports engine speed every ' + Math.round(smooth.every) + ' ms, drawn ' + BAR_FPS + ' times a second'); }
         } catch (e) { log.warn('rev bar: ' + e); }
-    }, BAR_MS);
+    }, useFx() ? LOOK_MS : BAR_MS);
     if (barTimer.unref) barTimer.unref();
     const wazeTimer = setInterval(() => { waze.poll().then(() => { st.box = waze.hudBox(); syncSize(); }).catch(() => {}); }, 15000);
     waze.poll().then(() => { st.box = waze.hudBox(); }).catch(() => {});

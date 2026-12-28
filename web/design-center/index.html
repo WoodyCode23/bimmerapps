@@ -14,8 +14,8 @@ header h1 span { color: var(--accent); }
 #apps { display: flex; gap: 10px; flex-wrap: wrap; color: var(--dim); font-size: 12px; }
 #apps b { color: var(--text); }
 #apps .running { color: var(--ok); } #apps .bad { color: var(--warn); }
-main { display: grid; grid-template-columns: 1fr 300px; gap: 12px; padding: 12px; }
-.screens { display: grid; gap: 12px; min-width: 0; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 12px; align-items: start; }
+.screens { display: grid; gap: 12px; min-width: 0; align-content: start; }
 .pane { position: relative; background: #000; border: 1px solid var(--line); }
 .pane h2 { position: absolute; left: 8px; top: 6px; margin: 0; font-size: 11px; letter-spacing: .1em; color: var(--dim); z-index: 2; pointer-events: none; }
 .pane .uncal { position: absolute; right: 8px; top: 6px; font-size: 11px; color: var(--warn); z-index: 2; pointer-events: none; }
@@ -35,6 +35,18 @@ button:active, button.on { border-color: var(--accent); }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #3a3d47; margin-right: 6px; }
 .dot.on { background: var(--ok); }
 .small { font-size: 12px; color: var(--dim); }
+#fxbanner { background: #3a1018; color: #ff8a9a; border-bottom: 1px solid var(--accent); padding: 6px 14px; font-size: 13px; }
+.note { font-size: 11px; margin: 2px 0; white-space: pre-wrap; word-break: break-word; }
+.note.error { color: #ff8a9a; } .note.warn { color: var(--warn); }
+  .wheel.three { grid-template-columns: repeat(3, 1fr); } .wheel.three button { padding: 7px 4px; font-size: 13px; }
+#events { max-height: 150px; overflow: auto; }
+table.costs td.long { text-align: left; }
+table.costs { width: 100%; border-collapse: collapse; font-size: 11px; }
+table.costs th { text-align: right; color: var(--dim); font-weight: normal; padding: 1px 3px; } table.costs th:first-child, table.costs td.name { text-align: left; }
+table.costs td { text-align: right; padding: 1px 3px; font-variant-numeric: tabular-nums; } table.costs td.name { color: var(--text); max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+table.costs tr.busy td { color: var(--warn); }
+.small.bad { color: var(--warn); }
+label.chk { display: flex; gap: 8px; align-items: center; font-size: 13px; cursor: pointer; }
 pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height: 160px; overflow: auto; margin: 0; }
 @media (max-width: 1100px) { main { grid-template-columns: 1fr; } .row { grid-template-columns: 1fr; } }
 </style>
@@ -44,19 +56,29 @@ pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height
   <h1>DESIGN <span>CENTER</span></h1>
   <div id="apps">starting...</div>
 </header>
+<div id="fxbanner" hidden></div>
 <main>
   <div class="screens">
     <div class="pane centre"><h2>CENTRE SCREEN</h2><iframe id="centre" title="Centre screen"></iframe></div>
     <div class="row">
-      <div class="pane"><h2>INSTRUMENT CLUSTER</h2><span class="uncal">uncalibrated</span><canvas id="cluster" width="1920" height="720"></canvas></div>
+      <div class="pane"><h2>INSTRUMENT CLUSTER</h2><span class="uncal">positions from the car, colours by eye</span><canvas id="cluster" width="1920" height="720"></canvas></div>
       <div class="pane"><h2>HEAD-UP DISPLAY</h2><span class="uncal">uncalibrated</span><canvas id="hud" width="800" height="480"></canvas></div>
     </div>
   </div>
   <aside>
     <section>
       <h3>DRIVE</h3>
-      <div class="wheel" style="margin-bottom:8px"><button id="demo" class="on">Demo drive</button><button id="manual">Manual</button></div>
+      <div class="wheel" style="margin-bottom:8px"><button id="drive" title="One drive for the car's dials and both apps">Drive</button><button id="manual">Manual</button><button id="demo" title="Each app plays its own demo; the car's dials stand still">Apps' own demo</button></div>
       <div class="sig" id="sig"></div>
+    </section>
+    <section>
+      <h3>HOW THE CAR BEHAVES</h3>
+      <div class="wheel three"><button id="c_perfect" title="No lag, no faults">Perfect</button><button id="c_real" title="As measured, with the Waze map up">Real car</button><button id="c_bad" title="Every fault, often">Bad day</button></div>
+      <div class="sig" style="margin-top:8px"><label><span>Lag</span><input type="range" id="lag" min="0" max="400" step="5" value="0"><output id="lagout">0 ms</output></label></div>
+      <label class="chk"><input type="checkbox" id="old"> Old cluster-render: layers drop after 10 s, back after 30 s</label>
+      <div class="wheel three" style="margin-top:8px"><button id="do_popup">HUD pop-up</button><button id="do_blank">HUD blank</button><button id="do_gap">Signals stop</button></div>
+      <details id="figbox" class="small"><summary>The figures, and where they come from</summary><table class="costs" id="figures"></table></details>
+      <div id="events"></div>
     </section>
     <section>
       <h3>STEERING WHEEL</h3>
@@ -72,13 +94,39 @@ pre#err { white-space: pre-wrap; color: var(--warn); font-size: 11px; max-height
       <p class="small">On: the HUD is taken as when the car shows its own pop-up. Layers that yield wait.</p>
     </section>
     <section>
+      <h3>THE CAR'S CLUSTER</h3>
+      <p class="small" id="carnote"></p>
+      <label class="chk"><input type="checkbox" id="mask" checked> Hide what the driver cannot see (hood, camera)</label>
+      <label class="chk"><input type="checkbox" id="belt" checked> Belt lamps</label>
+      <label class="chk"><input type="checkbox" id="msg"> A message ("Hood open.")</label>
+      <div class="wheel" style="margin-top:8px"><button id="door" title="The cluster redraws, which clears the black boxes">Open a door</button><button id="restart" title="As when a theme is too heavy: dark, then every layer comes back">Cluster restarts</button><button id="full">Full screen</button></div>
+    </section>
+    <section>
+      <h3>CAR GUIDES (G80 M3)</h3>
+      <label class="chk"><input type="checkbox" id="guides"> Mark what a cluster theme must keep clear</label>
+      <p class="small">Red: BMW's bottom strip, y 646 and below. Amber: the gear letter (covering it brings the black boxes), the lamps the car draws over you, and what the camera hides.</p>
+    </section>
+    <section>
+      <h3>WHAT THE APPS COST</h3>
+      <table class="costs" id="costs"></table>
+      <p class="small" id="upload">Written to the display: 0 KB/s.</p>
+      <p class="small bad" id="costnote" hidden>An amber app keeps sending (over 20 KB/s or 60 messages a second on average). The cluster link is about 5,000 KB/s shared with the map: a theme should cost almost nothing once it is set up. Send a value when it changes, and let animations move it.</p>
+    </section>
+    <section>
+      <h3 id="fxhead" hidden>SHADER ERRORS AND NOTES</h3>
+      <div id="fxerr"></div>
+    </section>
+    <section>
       <h3>NOTES</h3>
-      <p class="small">Centre screen: the car's own draw engine. Cluster and HUD: a stand-in for the cluster renderer, and the pictures behind them are placeholders until the calibration session at the car.</p>
+      <p class="small">Centre screen: the car's own draw engine. Cluster and HUD: a stand-in for the cluster renderer, and BMW's dials are our own drawing from photos of the car; the HUD's road and windscreen look are guesses. Shaders: <span id="webgl"></span>.</p>
       <pre id="err"></pre>
     </section>
   </aside>
 </main>
 <script src="stack.js"></script>
+<script src="fx.js"></script>
+<script src="gl.js"></script>
+<script src="car.js"></script>
 <script src="dc.js"></script>
 </body>
 </html>

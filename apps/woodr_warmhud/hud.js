@@ -29,6 +29,7 @@ const HUD_WINDOW = { x: 120, y: 100, w: 570, h: 278 };
 const SLOT = { x: 220, y: 185, w: 470, h: 133 };
 const IW = 400, IH = 120;
 const TYRE_STAGE_MAX_MS = 10 * 60000;   /* tyres that will not reach the mark in this weather do not hold the HUD all drive */
+const TYRE_PEEK_MS = 10000;             /* tyre temperatures switched on: shown this long at once, warm or not */
 const FPS = 5;                       /* warm-up moves slowly; no reason to burn cluster bandwidth */
 
 const COLD = '#ff9d3b', WARM = '#ffd34d', READY = '#2fd27a', DIM = '#8a8a8a', TEXT = '#ffffff';
@@ -80,7 +81,7 @@ function drawTyres(cv, ph, d, opts, deg) {
     cv.roundRect(8, 58, IW - 16, 12, 6, '#2a2a2a');
     if (frac > 0) cv.roundRect(8, 58, Math.max(12, frac * (IW - 16)), 12, 6, colour);
     cv.text(num(v) ? 'coldest ' + CORNER[ty.minCorner] + ' - easy on grip' : 'reading the tyres', 8, 100, 24, num(v) ? WARM : DIM);
-    cv.text('OIL+TRANS OK', IW - 8, 100, 22, READY, { align: 'right' });
+    if (opts.warmBefore) cv.text('OIL+TRANS OK', IW - 8, 100, 22, READY, { align: 'right' });
 }
 
 /** one readout: phase is 'oil', 'trans' or 'ready' (both done, counting down to off) */
@@ -131,6 +132,7 @@ class WarmHud {
         this.firstTrans = null;
         this.tyresOk = false; this.tyreWaitSince = 0; this.firstTyre = null;
         this.tyreStageSince = 0;            /* when the tyre stage began: it gives up after TYRE_STAGE_MAX_MS */
+        this.tyresOn = null; this.tyrePeekUntil = 0;        /* the tyre switch as last seen, and its first look */
         this.lowTyre = new LowTyre();
     }
 
@@ -171,6 +173,19 @@ class WarmHud {
         if (num(d.trans) && this.firstTrans === null) this.firstTrans = d.trans;
         const tyMin = d.tyres && d.tyres.minT;
         if (num(tyMin) && this.firstTyre === null) this.firstTyre = tyMin;
+        /* the tyre switch turned during the drive takes effect at once. On: the tyres are shown for a moment, then the
+         * stage runs even when the warm-up had finished. Off: the stage goes, and does not leave a READY behind. */
+        if (this.tyresOn !== null && this.tyresOn !== o.tyres) {
+            if (o.tyres) {
+                this.tyresOk = false; this.done = false; this.readySince = 0; this.tyreWaitSince = 0; this.tyreStageSince = 0;
+                this.tyrePeekUntil = now + TYRE_PEEK_MS;
+            } else {
+                this.tyrePeekUntil = 0;
+                if (this.phase === 'tyres' && this.oilOk && this.transOk && hideAfter > 0) this.done = true;
+            }
+            this.ctx.log.info('hud: tyre temperatures switched ' + (o.tyres ? 'on' : 'off') + ', coldest ' + (num(tyMin) ? Math.round(tyMin) + ' C' : 'not known'));
+        }
+        this.tyresOn = o.tyres;
         if (!o.tyres) this.tyresOk = true;
         else if (num(tyMin)) { if (tyMin >= o.tyreReady) this.tyresOk = true; else if (tyMin < o.tyreReady - 3) this.tyresOk = false; }
 
@@ -183,6 +198,7 @@ class WarmHud {
             this.done = false; this.readySince = 0; this.transWaitSince = 0; this.tyreWaitSince = 0; this.tyreStageSince = 0;
             this.ctx.log.info('hud: oil cold again, warm-up shown again');
         }
+        if (now < this.tyrePeekUntil) return 'tyres';
         if (this.done) return 'done';
 
         /* restart of a warm car: everything already at temperature on the first readings -> never show */
@@ -265,7 +281,7 @@ class WarmHud {
             d = Object.assign({}, d, { tyres: Object.assign({}, d.tyres, { low: low }) });
             ph = 'pressure';
         }
-        this.phase = ph;
+        this.phase = ph; o.warmBefore = this.oilOk && this.transOk;
         const st = state(d.oil, o.readyAt);
 
         /* standing app: give way while another app (Redline) holds the HUD */

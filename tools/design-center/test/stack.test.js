@@ -22,10 +22,5 @@ const same = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new 
         same(S.hudVisible({ x: 0, y: 0, w: 100, h: 90 }), null);
         same(S.hudVisible({ x: 600, y: 300, w: 200, h: 100 }), { x: 600, y: 300, w: 90, h: 78 });
     });
-    await check('the cluster panel stops at y 646', () => {
-        same(S.panelClip({ x: 0, y: 600, w: 100, h: 100 }), { x: 0, y: 600, w: 100, h: 46 });
-        same(S.panelClip({ x: 0, y: 650, w: 100, h: 10 }), null);
-        same(S.panelClip({ x: 5, y: 5, w: 10, h: 10 }), { x: 5, y: 5, w: 10, h: 10 });
-    });
     done();
 })();

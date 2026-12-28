@@ -58,7 +58,54 @@ function binaryMarker(token) {
     return [0x62, 0xF3, 1].concat(Array.from(payload));
 }
 
+function hashMarker(tag) {
+    // the S58 layout (G87, issue #175): BM3_, a binary block (synthetic here), the only '#' at byte 101, the tag
+    const payload = Buffer.alloc(255, 0);
+    payload.write('BM3_');
+    for (let i = 4; i < 101; i++) payload[i] = ((i * 37 + 11) & 0xFF) === 0x23 ? 0x24 : (i * 37 + 11) & 0xFF;
+    payload.write('#' + tag + '\0', 101, 'latin1');
+    return [0x62, 0xF3, 1].concat(Array.from(payload));
+}
+
+// The marker read on a G05 (B58, BM3 ROM R4C9F4P03, 2026-11-16) at 807FFE50: an 80-byte binary block, "~|~" at 84.
+const G05_MARKER = Buffer.from(
+    '424D335F1E68FB8ECFE9DEB5EF67A7C47F14D8D419555292F52C28D6B460EA1D7D51EECFB0D1AA79D3B3F09335967A41' +
+    'FBE9A8910BC28318E9D80E7BACF061B84FE275C3965C08E6A065CB92C65DF2CA38BEB3757E7C7E5F5F5F5F5F5F5F5F5F' +
+    '5F5F5F5F5F235234433946345030334B495359300000000000000000000000000000000000000000000000005F5F5F5F' +
+    '5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5F5FFFFFFFFF' +
+    'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF' +
+    'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFF', 'hex');
+
+async function g05Checks() {
+    assert.strictEqual(G05_MARKER.length, 255);
+    assert.strictEqual(G05_MARKER.toString('latin1').indexOf('~|~'), 84);
+    assert.strictEqual(G05_MARKER.toString('latin1').indexOf('#'), 101);
+    assert.strictEqual(markerRom([0x62, 0xF3, 1].concat(Array.from(G05_MARKER)), bundled), 'R4C9F4P03');
+    // through identify(): dynamic DID read, then the profile's map read-back
+    const p = new Bm3Protocol({ available: true, physical: async (target, sid, data) => {
+        if (sid === 0x2C) return [0x6C, data[0], 0xF3, 1];
+        if (sid === 0x22) return [0x62, 0xF3, 1].concat(Array.from(G05_MARKER));
+        if (sid === 0x23) return [0x63, 2];
+        throw new Error('unexpected ' + sid);
+    } }, bundled, { bm3MarkerAddress: '807FFE50' });
+    assert.deepStrictEqual(await p.identify(), { rom: 'R4C9F4P03' });
+    assert.strictEqual(p.profile.mapSwActAddr, '60038006');
+    assert.strictEqual(await p.currentMap(), 2);
+    // the 80-byte layout still needs its "_"s, "#", a known ROM + 5 build characters and the NUL
+    const broken = (fn) => { const b = Buffer.from(G05_MARKER); fn(b); return [0x62, 0xF3, 1].concat(Array.from(b)); };
+    assert.throws(() => markerRom(broken((b) => { b[85] = 0x21; }), bundled));             // no "~|~"
+    assert.throws(() => markerRom(broken((b) => { b[101] = 0x5F; }), bundled));            // no "#"
+    assert.throws(() => markerRom(broken((b) => { b.write('ZZZZ', 102, 'latin1'); }), bundled));   // unknown ROM
+    assert.throws(() => markerRom(broken((b) => { b[116] = 0x41; }), bundled));            // no NUL after the token
+}
+
 async function markerDetectionChecks() {
+    // the S58 marker (G87 M2 with F4C9L8R02, issue #175)
+    assert.strictEqual(markerRom(hashMarker('F4C9L8R02GGGJM_G87_RWD_USA_KOR_ULEV246_'), bundled), 'F4C9L8R02');
+    assert.throws(() => markerRom(hashMarker('ZZZZZZZZZGGGJM_G87_RWD_USA_'), bundled), /no profile/);
+    assert.throws(() => markerRom(hashMarker('F4C9L8R02'), bundled));                       // no build characters
+    { const two = hashMarker('F4C9L8R02GGGJM_G87_RWD_USA_'); two[3 + 50] = 0x23; assert.throws(() => markerRom(two, bundled)); }
+
     const captured = binaryMarker('R4C9H5V02OKLX0');
     assert.strictEqual(markerRom(captured, bundled), 'R4C9H5V02');
     const calls = [];
@@ -80,6 +127,41 @@ async function markerDetectionChecks() {
         [0x2C, 2, 0xF3, 1, 0x24, 0x80, 0x7F, 0xFE, 0x50, 0, 255],
         [0x22, 0xF3, 1], [0x23, 0x14, 0x60, 3, 0x80, 6, 1]
     ]);
+    // a DME that refuses the dynamic DID: the marker read straight from its address
+    {
+        const direct = [];
+        const pd = new Bm3Protocol({ available: true, physical: async (target, sid, data) => {
+            direct.push([sid].concat(data));
+            if (sid === 0x2C) return [0x7F, 0x2C, 0x31];
+            if (sid === 0x23 && data[5] === 255) return [0x63].concat(hashMarker('F4C9L8R02GGGJM_G87_RWD_USA_').slice(3));
+            return null;
+        } }, bundled, { bm3MarkerAddress: '807FFE50' });
+        assert.deepStrictEqual(await pd.identify(), { rom: 'F4C9L8R02' });
+        assert.deepStrictEqual(direct, [[0x2C, 3, 0xF3, 1], [0x23, 0x14, 0x80, 0x7F, 0xFE, 0x50, 255]], 'refused: one direct read');
+        // no answer to the dynamic DID: an error, no direct read
+        const silent = [];
+        const ps = new Bm3Protocol({ available: true, physical: async (target, sid, data) => { silent.push(sid); return null; } }, bundled, { bm3MarkerAddress: '807FFE50' });
+        await assert.rejects(() => ps.identify(), /did not answer/);
+        assert.deepStrictEqual(silent, [0x2C]);
+        // the direct read refused too, or a short marker: no profile
+        const pr = new Bm3Protocol({ available: true, physical: async (target, sid) => (sid === 0x23 ? [0x63, 1, 2, 3] : [0x7F, sid, 0x31]) }, bundled, { bm3MarkerAddress: '807FFE50' });
+        await assert.rejects(() => pr.identify(), /marker piece length 3\/255/);
+        assert.strictEqual(pr.profile, null);
+        // #170 (G82 S58): the 255-byte read refused (NRC 10), the marker read in 64-byte pieces
+        const marker = hashMarker('F4C9L8J01GGGJM_G82_RWD_EUR_').slice(3), pieces = [];
+        const pp = new Bm3Protocol({ available: true, physical: async (target, sid, data) => {
+            if (sid === 0x2C) return data[0] === 3 ? [0x6C, 3, 0xF3, 1] : [0x7F, 0x2C, 0x33];
+            if (sid !== 0x23) return null;
+            const at = ((data[1] << 24) | (data[2] << 16) | (data[3] << 8) | data[4]) >>> 0, n = data[5];
+            pieces.push(n);
+            return n > 0x40 ? [0x7F, 0x23, 0x10] : [0x63].concat(marker.slice(at - 0x807FFE50, at - 0x807FFE50 + n));
+        } }, bundled, { bm3MarkerAddress: '807FFE50' });
+        assert.deepStrictEqual(await pp.identify(), { rom: 'F4C9L8J01' });
+        assert.deepStrictEqual(pieces, [255, 64, 64, 64, 63], 'one 255-byte read, then four pieces');
+        // every read refused: the error names each refusal
+        const pn = new Bm3Protocol({ available: true, physical: async (target, sid, data) => (sid === 0x2C && data[0] === 3 ? [0x6C, 3, 0xF3, 1] : [0x7F, sid, sid === 0x2C ? 0x33 : 0x10]) }, bundled, { bm3MarkerAddress: '807FFE50' });
+        await assert.rejects(() => pn.identify(), /^Error: DME rejected the marker reads: 2C: NRC 33, 23 \(255 bytes\): NRC 10, 23 \(64 bytes\): NRC 10, 23 \(16 bytes\): NRC 10$/);
+    }
     const damagedPrefix = captured.slice(); damagedPrefix[3] = 0;
     const damagedDelimiter = captured.slice(); damagedDelimiter[3 + 68] = 0;
     const noTerminator = captured.slice(); noTerminator[noTerminator.indexOf(0, 3 + 71)] = 0x5F;
@@ -101,8 +183,11 @@ async function markerDetectionChecks() {
         clearReply = rejected;
         const before = calls.length;
         await assert.rejects(() => p.identify());
-        assert.strictEqual(calls.length, before + 1, 'clear failure must stop before defining/reading');
+        // a refusal (NRC) tries the direct read once (this stub's is too short); no answer or a wrong answer stops
+        const refused = !!rejected && rejected[0] === 0x7F;
+        assert.strictEqual(calls.length, before + (refused ? 2 : 1), 'clear failure must stop before defining/reading');
         assert.deepStrictEqual(calls[before], [0x2C, 3, 0xF3, 1]);
+        if (refused) assert.deepStrictEqual(calls[before + 1], [0x23, 0x14, 0x80, 0x7F, 0xFE, 0x50, 255]);
         assert.strictEqual(p.profile, null);
     }
     clearReply = [0x6C, 3, 0xF3, 1];
@@ -161,6 +246,7 @@ async function markerDetectionChecks() {
     assert.throws(() => addressBytes('not-an-address'), /invalid/);
     assert.throws(() => markerRom([0x62, 0xF3, 1, 0], {}), /marker length/);
     await markerDetectionChecks();
+    await g05Checks();
     assert.strictEqual(Object.keys(bundled).length, 150);
     const relocated = ['F4C9G5705', 'F4C9G5905', 'F4C9G5F05', 'F4C9G5H05',
         'F4C9L8A05', 'F4C9L8C05', 'F4C9L8E05', 'F4C9L8G05', 'F4C9L8J05',
