@@ -18,6 +18,7 @@ Developer tools, for working on the car and on apps:
 
 | App | What it does |
 |---|---|
+| `woodr_cluster` | Cluster: a starter for your own instrument cluster, two dials with needles, the speed and the gear. Off until you switch it on. Copy it to make your own (see `tools/design-center/README.md`) |
 | `woodr_screenlab` | Screen Lab: calibration grids for the HUD, instrument cluster and centre screen, with BMW's keep-out areas |
 | `woodr_inputlab` | Input Lab: which steering-wheel, stalk, console and gesture inputs the head unit sees, live |
 | `woodr_devhud` | Dev HUD: progress on the head-up display while you work on the car (Store installs, the battery's charge, the network) |

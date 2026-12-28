@@ -31,3 +31,6 @@ apps/woodr_store
 .superpowers/
 preview/emu/
 preview/design-center/
+
+# fonts bake_cjk.py downloads
+kit/tools/.font-cache/
