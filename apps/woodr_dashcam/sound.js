@@ -96,6 +96,21 @@ class Sound {
         let total = l.reduce((s, x) => s + x.size, 0);
         while (total > CAP && l.length) { const x = l.shift(); try { fs.unlinkSync(path.join(this.dir, x.n)); } catch (e) { /* gone */ } total -= x.size; }
     }
+    /** the sounds whose clip is gone from every one of `dirs` go too (not in their first 10 minutes); a folder that cannot be read: nothing is deleted */
+    sweep(dirs, now) {
+        const have = {}; let l = [], n = 0;
+        try { l = fs.readdirSync(this.dir).filter((f) => /\.wav$/.test(f)); } catch (e) { return 0; }
+        if (!l.length) return 0;
+        for (let i = 0; i < dirs.length; i++) { try { fs.readdirSync(dirs[i]).forEach((c) => { have[c] = true; }); } catch (e) { if (e.code !== 'ENOENT' || i === 0) return 0; } }
+        l.forEach((f) => { const p = path.join(this.dir, f); try { if (!have[f.slice(0, -4)] && now - fs.statSync(p).mtime.getTime() > 600000) { fs.unlinkSync(p); n++; } } catch (e) { /* gone */ } });
+        return n;
+    }
+    /** every stored sound, and what is in memory */
+    clear() {
+        this._forget(); let n = 0;
+        try { fs.readdirSync(this.dir).filter((f) => /\.wav$/.test(f)).forEach((f) => { fs.unlinkSync(path.join(this.dir, f)); n++; }); } catch (e) { if (e.code !== 'ENOENT') this.log.warn('sound: clear: ' + (e.code || e.message)); }
+        this.log.info('sound: ' + n + ' deleted'); return n;
+    }
     /** the clip's sound into the clip's folder on the stick, once */
     copyTo(folder, name) {
         const src = this.file4(name), dest = path.join(folder, 'sound.wav');

@@ -158,17 +158,18 @@ async function background(bg) {
         /* clearing takes two presses within 15 s */
         pressClear() {
             if (Date.now() - this.armedAt > 15000) { this.armedAt = Date.now(); this.note = 'Press again to delete the clips kept on the car'; this.noteAt = Date.now(); return false; }
-            this.armedAt = 0; this.clear = Date.now(); this.note = 'Clearing the clips kept on the car'; this.noteAt = Date.now(); log.info('keep: clear asked'); this.send(); return true;
+            this.armedAt = 0; this.clear = Date.now(); this.note = 'Clearing the clips kept on the car'; this.noteAt = Date.now(); log.info('keep: clear asked'); sound.clear(); this.send(); return true;
         },
     };
     const moveOn = () => settings.get('usbMove') !== false;
     /* a highlight that reached the stick: noted there (while the session is held), and off this app's list once the car's copy goes */
-    function onStick(name) { if (usb.held && usb.device) sound.copyTo(path.join(usb.device.mount, USB_FOLDER, name), name); const h = hl.list.filter((x) => x.name === name)[0]; if (!h) return; if (usb.held) usb.markHighlight(name, h.at); if (moveOn() && usb.highlights()[name]) { hl.list = hl.list.filter((x) => x.name !== name); hlSave(); } }
+    function onStick(name) { if (settings.get('sound') === true && usb.held && usb.device) sound.copyTo(path.join(usb.device.mount, USB_FOLDER, name), name); const h = hl.list.filter((x) => x.name === name)[0]; if (!h) return; if (usb.held) usb.markHighlight(name, h.at); if (moveOn() && usb.highlights()[name]) { hl.list = hl.list.filter((x) => x.name !== name); hlSave(); } }
     const keepTimer = setInterval(() => {
         try {
             if (settings.get('clearKept') === true) { settings.set('clearKept', false); keep.pressClear(); }
             if (keep.armedAt && Date.now() - keep.armedAt > 15000) keep.armedAt = 0;
             keep.send();
+            sound.sweep([CLIPS, KEPT], Date.now());
         } catch (e) { log.warn('keep: ' + e); }
     }, 5000);
     if (keepTimer.unref) keepTimer.unref();

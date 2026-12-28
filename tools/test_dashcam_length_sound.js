@@ -25,4 +25,11 @@ t('three minutes round the ring: every sample once, in order, over uneven looks'
     on = false; s.tick(now + 1000); assert.strictEqual(s.parts.length, 0, 'switched off: forgotten');
 });
 t('no file: nothing recorded, no clip sound', () => { const s = new Sound({ file: path.join(dir, 'none'), dir: dir, log: log, on: () => true }); assert.throws(() => s.tick(1)); assert.strictEqual(s.cut(1, 40), null); });
+t('sounds go with their clips; a clear takes all; an unreadable clip folder deletes nothing', () => {
+    const out = path.join(dir, 'snd'), a = path.join(dir, 'clips'), k = path.join(dir, 'kept'); [out, a, k, path.join(a, 'A'), path.join(k, 'B')].forEach((d) => fs.mkdirSync(d));
+    const s = new Sound({ file: file, dir: out, log: log, on: () => true }), now = Date.now() + 3600000, ls = () => fs.readdirSync(out).sort().join();
+    ['A', 'B', 'C'].forEach((n) => fs.writeFileSync(s.file4(n), 'x'));
+    assert.strictEqual(s.sweep([path.join(dir, 'nope'), k], now), 0); assert.strictEqual(s.sweep([a, k], Date.now()), 0, 'too new');
+    assert.strictEqual(s.sweep([a, k], now), 1); assert.strictEqual(ls(), 'A.wav,B.wav'); assert.strictEqual(s.clear(), 2); assert.strictEqual(ls(), '');
+});
 console.log(failed ? 'FAILED: ' + failed : 'all ok'); process.exit(failed ? 1 : 0);
