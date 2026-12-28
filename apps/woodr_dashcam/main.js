@@ -22,6 +22,8 @@
  *       a code on this screen, then the clips from the car and the stick, each rewrapped to MP4 for the phone. See
  *       phone.js, rewrap.js and docs/dashcam-phone.md. It reads clips and writes nothing to them.
  *
+ * SOUND  With "Record the sound" on, the cabin microphone's sound of each clip is kept as a WAV beside it (sound.js).
+ *
  * Every command goes to BMW's camera / video services (the same calls BMW's Drive Recorder makes); none to a
  * control unit. Off until "Allow camera commands" is on in the settings.
  */
@@ -35,6 +37,8 @@ const shared = require('./shared');
 const { Usb, FOLDER: USB_FOLDER } = require('./usb');
 const { Phone } = require('./phone');
 const runlogs = require('./runlogs');
+const { Length } = require('./length');
+const { Sound } = require('./sound');
 
 const W = 1600, H = 520;
 const CLIPS = '/var/opt/hdshare/ent/driverecorder';      /* the same folder, as this unit mounts it */
@@ -60,6 +64,9 @@ async function background(bg) {
     const st = { get loop() { return settings.get('loop') === true; }, lastError: '', next: 0 };
 
     const allowed = () => settings.get('allow') === true;
+    const len = new Length(() => settings.get('length'), () => ({ past: Number(settings.get('past')) || 20, future: Number(settings.get('future')) || 20 }), log);
+    const sound = new Sound({ dir: path.join(bg.dataDir, 'sound'), log: log, on: () => settings.get('sound') === true && st.loop && (rec.status === 'RECORDING' || rec.status === 'STORING' || Date.now() - rec.since < 10000) });
+    sound.start();
     async function save(past, future, active) {
         if (!allowed()) { st.lastError = 'Camera commands are off (Settings)'; return; }
         /* one save at a time, and none right after another (the status takes a moment to say STORING) */
@@ -68,20 +75,25 @@ async function background(bg) {
         /* tell BMW's Drive Recorder (patched, when it is) that this save is ours: no "recording" pop-up for it.
          * The file's age is what counts (under 90 s), so a stopped app never keeps the pop-up away. */
         if (settings.get('quiet') !== false) shared.write('dashcam.quiet', { past: past, future: future });
-        try { await rec.save(past, future, { active: active }); st.lastError = ''; }
-        catch (e) { st.lastError = String(e && e.message || e); log.warn('save: ' + st.lastError); }
+        try { len.begin({ past: past, future: future }); await rec.save(past, future, { active: active }); st.lastError = ''; st.clipSecs = past + future; }
+        catch (e) { if (rec.status === 'RECORDING') len.ended(null); st.lastError = String(e && e.message || e); log.warn('save: ' + st.lastError); }
         finally { st.saving = false; }
     }
 
     /* the loop: one clip of (past + future) s every (past + future) s while the buffer records */
     const loopTimer = setInterval(() => {
         if (!st.loop || !allowed() || rec.status !== 'RECORDING') return;
-        const past = Number(settings.get('past')) || 20, future = Number(settings.get('future')) || 20;
+        const next = len.next(), past = next.past, future = next.future;
         /* Save as soon as the buffer holds `past` seconds since it last (re)started: the clip then begins where
          * the previous one ended, and the only time lost is the buffer's own restart (0.2-0.4 s measured). */
         if (Date.now() - rec.since >= past * 1000 - (Number(settings.get('overlap')) || 0) * 1000) save(past, future, settings.get('active') !== false);
     }, 200);
     if (loopTimer.unref) loopTimer.unref();
+
+    /* a long store outlives the note that keeps BMW's pop-up away (90 s): it is renewed while the store runs */
+    const quietTimer = setInterval(() => { if (rec.status === 'STORING' && rec.lastBase && st.loop && settings.get('quiet') !== false) shared.write('dashcam.quiet', { storing: true }); }, 30000);
+    if (quietTimer.unref) quietTimer.unref();
+    rec.on('stored', (base) => { len.ended(rec.lastStoreMs); sound.save(path.basename(base), Date.now() - 1500, st.clipSecs || 40); });
 
     /* after a head-unit start BMW's recorder app is not running and the buffer stays IDLE: wake it ourselves, only
      * with the loop on, camera commands allowed and the engine running, after 20 s of IDLE (BMW's app needs about 1 s) */
@@ -111,7 +123,7 @@ async function background(bg) {
         hl.next = now;                                    /* the next clip stored is marked too */
         if (!st.loop || rec.status === 'IDLE' || rec.status === 'ERROR') {
             /* no loop running: save one clip now if the buffer records, else say why nothing new will come */
-            if (rec.status === 'RECORDING' && allowed()) save(Number(settings.get('past')) || 20, Number(settings.get('future')) || 20, settings.get('active') !== false);
+            if (rec.status === 'RECORDING' && allowed()) { const n = len.next(); save(n.past, n.future, settings.get('active') !== false); }
             else if (!last) { hl.next = 0; st.hlNote = 'Nothing to highlight: the recorder is not running'; st.hlNoteAt = now; shared.write('dashcam.highlighted.json', { from: from || 'app', count: hl.list.length, ok: false, note: 'the recorder is not running' }); return st.hlNote; }
         }
         st.hlNote = 'Highlight marked'; st.hlNoteAt = now;
@@ -119,7 +131,7 @@ async function background(bg) {
         log.info('highlight asked (' + (from || 'app') + ')');
         return st.hlNote;
     }
-    rec.on('stored', (base) => { hl.prev = path.basename(base); hl.prevAt = Date.now(); if (hl.next && Date.now() - hl.next < 180000 && !hlHas(hl.prev)) { hlAdd(hl.prev, hl.next); hl.next = 0; } else if (hl.next && hlHas(hl.prev)) { /* the clip that was being stored when it was asked: the next one is still to come */ } else hl.next = 0; });
+    rec.on('stored', (base) => { hl.prev = path.basename(base); hl.prevAt = Date.now(); if (hl.next && Date.now() - hl.next < 420000 && !hlHas(hl.prev)) { hlAdd(hl.prev, hl.next); hl.next = 0; } else if (hl.next && hlHas(hl.prev)) { /* the clip that was being stored when it was asked: the next one is still to come */ } else hl.next = 0; });
     /* the HUD menu's request: a small file any app may write; it only ever marks a clip, at most one every 3 s */
     const hlTimer = setInterval(() => {
         try {
@@ -151,7 +163,7 @@ async function background(bg) {
     };
     const moveOn = () => settings.get('usbMove') !== false;
     /* a highlight that reached the stick: noted there (while the session is held), and off this app's list once the car's copy goes */
-    function onStick(name) { const h = hl.list.filter((x) => x.name === name)[0]; if (!h) return; if (usb.held) usb.markHighlight(name, h.at); if (moveOn() && usb.highlights()[name]) { hl.list = hl.list.filter((x) => x.name !== name); hlSave(); } }
+    function onStick(name) { if (usb.held && usb.device) sound.copyTo(path.join(usb.device.mount, USB_FOLDER, name), name); const h = hl.list.filter((x) => x.name === name)[0]; if (!h) return; if (usb.held) usb.markHighlight(name, h.at); if (moveOn() && usb.highlights()[name]) { hl.list = hl.list.filter((x) => x.name !== name); hlSave(); } }
     const keepTimer = setInterval(() => {
         try {
             if (settings.get('clearKept') === true) { settings.set('clearKept', false); keep.pressClear(); }
@@ -248,7 +260,7 @@ async function background(bg) {
     }, 1000);
     if (phoneTimer.unref) phoneTimer.unref();
 
-    process.on('exit', () => { clearInterval(phoneTimer); try { phone.stop(); } catch (e) { /* leaving */ } clearInterval(loopTimer); clearInterval(usbTimer); clearInterval(keepTimer); clearInterval(hlTimer); rec.stop(); usb.stop(); });
+    process.on('exit', () => { clearInterval(phoneTimer); clearInterval(quietTimer); sound.stop(); try { phone.stop(); } catch (e) { /* leaving */ } clearInterval(loopTimer); clearInterval(usbTimer); clearInterval(keepTimer); clearInterval(hlTimer); rec.stop(); usb.stop(); });
     return { rec: rec, st: st, save: save, allowed: allowed, usb: usb, usbTest: usbTest, keep: keep, highlight: highlight, hl: hl, phone: phone, openPhone: openPhone, closePhone: closePhone };
 }
 

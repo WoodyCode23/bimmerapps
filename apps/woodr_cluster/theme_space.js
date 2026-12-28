@@ -17,6 +17,9 @@ const LAYOUT = {
     speed: { cx: 1636, cy: 323, d: 400, color: [0.75, 0.55, 1.0, 1.0], planet: [0.42, 0.38, 0.46, 1.0] },
     readout: { x: 800, y: 196, w: 321, h: 200 },
     gear: { x: 915, y: 430, w: 90, h: 168 },
+    /* with the middle open for the map: the speed on the moon, the gear on the planet */
+    openReadout: { x: 1636 - 72, y: 323 - 45, w: 144, h: 90 },
+    openGear: { x: 320 - 38, y: 323 - 71, w: 76, h: 142 },
 };
 const DIAL = { mph: { max: 200, step: 40 }, kmh: { max: 320, step: 40 } };
 const CELL = { w: 64, h: 120, chars: '0123456789PRN- ' };           /* the digit picture: one row of cells */
@@ -30,6 +33,7 @@ const HEAD = ['#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#e
 const SKY_FS = HEAD.concat([
     'uniform float u_travel;',
     'uniform float u_warp;',
+    'uniform float u_open;',
     'float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }',
     'void main() {',
     '    vec2 p = (v_uv - vec2(0.5, 0.47)) * vec2(2.97, 1.0);',
@@ -53,7 +57,9 @@ const SKY_FS = HEAD.concat([
     '    }',
     '    c *= 0.25 + 0.75 * smoothstep(0.22, 0.62, length(p * vec2(0.85, 1.0)));',            /* a calm dark middle: the speed is read there */
     '    c += vec3(0.03, 0.05, 0.10) * u_warp * smoothstep(0.7, 0.0, r);',
-    '    gl_FragColor = vec4(min(c, 1.0), 1.0);',
+    '    vec2 o = abs((v_uv - vec2(0.528, 0.580)) / vec2(0.163, 0.385));',      /* the opening for the map, soft at the edge */
+    '    float a = 1.0 - u_open * smoothstep(1.0, 0.90, pow(pow(o.x, 5.0) + pow(o.y, 5.0), 0.2));',
+    '    gl_FragColor = vec4(min(c, 1.0) * a, a);',
     '}',
 ]).join('\n');
 
@@ -173,7 +179,10 @@ class SpaceTheme {
     _up() {
         const cr = this.cr, L = LAYOUT, C = this.o.Canvas, mph = this.unit() === 'mph', dial = mph ? DIAL.mph : DIAL.kmh;
         const quad = (o) => { const r = cr.effect(Object.assign({ target: 'panel' }, o)); if (r) this.refs.push(r); return r; };
-        this.sky = quad({ klass: 'ambient', x: L.back.x, y: L.back.y, w: L.back.w, h: L.back.h, fs: SKY_FS });
+        this.sky = quad({ klass: 'ambient', x: L.back.x, y: L.back.y, w: L.back.w, h: L.back.h, fs: SKY_FS, blend: 'premultiplied' });
+        const open = this.o.open ? this.o.open() === true : false;
+        this.place = open ? L.openReadout : L.readout;
+        cr.uniform(this.sky, 'u_open', [open ? 1 : 0]);
         this.travel = 0; this.travelAt = Date.now(); this.rate = 0; this.anim = 0;
         cr.uniform(this.sky, 'u_travel', [0]); cr.uniform(this.sky, 'u_warp', [0]);
         const orbit = (name, g, max, every, scale, title, red) => {
@@ -193,8 +202,8 @@ class SpaceTheme {
             cr.uniform(r, 'u_color', color); cr.uniform(r, 'u_cells', [cells]); cr.uniform(r, 'u_d', codes);
             return r;
         };
-        this.speedRef = digits(L.readout, 3, [0.95, 0.97, 1.0, 1.0], speedCodes(0));
-        this.gearRef = digits(L.gear, 1, [0.55, 0.85, 1.0, 1.0], [13, BLANK, BLANK, BLANK]);
+        this.speedRef = digits(this.place, 3, [0.95, 0.97, 1.0, 1.0], speedCodes(0));
+        this.gearRef = digits(open ? L.openGear : L.gear, 1, open ? [0.95, 0.97, 1.0, 1.0] : [0.55, 0.85, 1.0, 1.0], [13, BLANK, BLANK, BLANK]);
         this.digits = speedCodes(0).join(); this.gearKey = 13; this.blanks = 0; this._centre(speedCodes(0));
         this._fly();
         this.timer = setInterval(() => this._fly(), WARP_EVERY_MS);
@@ -209,7 +218,7 @@ class SpaceTheme {
     /** the number stays in the middle whether it has one, two or three digits */
     _centre(dig) {
         const blanks = dig.slice(0, 3).filter((c) => c === BLANK).length;
-        if (blanks !== this.blanks) { this.blanks = blanks; this.cr.set(this.speedRef, { x: Math.round(LAYOUT.readout.x - blanks * LAYOUT.readout.w / 6) }); }
+        if (blanks !== this.blanks) { this.blanks = blanks; this.cr.set(this.speedRef, { x: Math.round(this.place.x - blanks * this.place.w / 6) }); }
     }
     /** once a second: the stars go on from where they are at the speed the car has now */
     _fly() {

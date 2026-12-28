@@ -25,7 +25,7 @@ const W = 1600, H = 520;
 /** what the app does with or without its screen (autostart): reads the car, draws the cluster while the setting is on */
 async function background(bg) {
     const car = new Car({ log: bg.log, spec: bg.spec, settings: bg.settings, signals: bg.signals }, ['rpm', 'speed', 'gear'], {});
-    const o = { ClusterRender, Canvas, log: bg.log, name: 'woodr_cluster', unit: () => bg.settings.get('speedUnit') };
+    const o = { ClusterRender, Canvas, log: bg.log, name: 'woodr_cluster', unit: () => bg.settings.get('speedUnit'), open: () => bg.settings.get('open') !== false };
     const themes = { space: new SpaceTheme(o), starter: new Theme(o) };
     const bgm = { car, theme: themes.space };
     /* one theme at a time: the other's layers come down first */
@@ -36,7 +36,7 @@ async function background(bg) {
     };
     const trace = new Trace(bg.dataDir, bg.log);
     car.onSample((d) => { bgm.theme.sample(d); trace.sample(d); }, () => {});
-    bg.settings.onChange((k) => { if (k === 'show' || k === 'theme') apply(); else if (k === 'speedUnit' && bgm.theme.on) { bgm.theme.show(false); apply(); } });
+    bg.settings.onChange((k) => { if (k === 'show' || k === 'theme') apply(); else if ((k === 'speedUnit' || k === 'open') && bgm.theme.on) { bgm.theme.show(false); apply(); } });
     apply();
     process.on('exit', () => bgm.theme.show(false));
     return bgm;

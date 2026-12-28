@@ -23,7 +23,7 @@ const until = async (fn, ms, what) => { const end = Date.now() + (ms || 5000); w
         emu = new WebSocket('ws://127.0.0.1:' + (PORT + 1) + '/ws');
         await new Promise((r) => { emu.onopen = r; });
         await check('Space comes up: five layers, every shader compiles, nothing below y 646', async () => {
-            emu.send(JSON.stringify({ t: 'set', k: 'theme', v: 'space' })); await wait(500);       /* the settings outlive a run */
+            emu.send(JSON.stringify({ t: 'set', k: 'theme', v: 'space' })); emu.send(JSON.stringify({ t: 'set', k: 'open', v: false })); await wait(500);       /* the settings outlive a run */
             emu.send(JSON.stringify({ t: 'set', k: 'show', v: true }));
             await until(async () => (await mine()).length === 5, 20000, 'layers');
             await sig({ rpm: 800, speed: 0, gear: 'P' }); await wait(3000);
@@ -36,6 +36,11 @@ const until = async (fn, ms, what) => { const end = Date.now() + (ms || 5000); w
             const a = await b.ev('document.getElementById("cluster").toDataURL()'); await wait(400);
             await until(async () => a !== await b.ev('document.getElementById("cluster").toDataURL()'), 5000, 'the stars to move');
             await sig({ rpm: 7400, speed: 200, gear: 'D5' }); await wait(2500); await save('space-red.png');
+        });
+        await check('the middle open for the map: see-through there, the sky beside it, speed and gear on the moon and planet', async () => {
+            emu.send(JSON.stringify({ t: 'set', k: 'open', v: true })); await wait(1500);
+            await until(async () => (await mine()).length === 5, 15000, 'layers again'); await sig({ rpm: 5200, speed: 120, gear: 'D4' }); await wait(2500);
+            const bad = (await mine()).filter((q) => q.state === 'error'); if (bad.length) throw new Error(JSON.stringify(bad)); await save('space-waze.png');
         });
         await check('another theme: Space comes down, the starter goes up; off: nothing is left', async () => {
             emu.send(JSON.stringify({ t: 'set', k: 'theme', v: 'starter' }));

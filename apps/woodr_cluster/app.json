@@ -2,7 +2,7 @@
   "id": "woodr_cluster",
   "title": "Cluster",
   "description": "Your own instrument cluster, in two themes: Space (a star field that streams past with the speed, the revs and the speed as orbits around a planet and a moon) and a starter with two dials to copy and change. Off until \"Show my cluster\" is on. Read-only: signals in, pixels out.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "vendor": "custom",
   "loggingId": "OAB5",
   "iconGlyph": "live_data",
@@ -60,6 +60,13 @@
         ]
       ],
       "hudLabel": "Cluster theme"
+    },
+    {
+      "key": "open",
+      "label": "Space: keep the middle open for the map (Waze)",
+      "type": "bool",
+      "default": true,
+      "hudLabel": "Waze in the middle"
     },
     {
       "key": "speedUnit",

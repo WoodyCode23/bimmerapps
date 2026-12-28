@@ -7,7 +7,7 @@
  * gone at the next start; nothing here ever writes to the car's flash). To keep RAM use bounded:
  *
  *   - one rewrapped file exists at a time (the clip last asked for); asking for another clip removes it first;
- *   - a clip whose .ts is over maxTsBytes (default 200 MB, about 85 s of video) is refused;
+ *   - a clip whose .ts is over maxTsBytes (default 420 MB, about 3 minutes of video) is refused;
  *   - the file goes after idleMs without a download (default 5 min), when the page closes, and on app exit;
  *   - the folder is emptied of leftovers when this starts.
  *
@@ -31,7 +31,7 @@ class Rewrap {
         opts = opts || {};
         this.dir = opts.dir;
         this.log = opts.log || { info() {}, warn() {} };
-        this.maxTsBytes = opts.maxTsBytes || 200 * 1048576;
+        this.maxTsBytes = opts.maxTsBytes || 420 * 1048576;
         this.idleMs = opts.idleMs || 5 * 60 * 1000;
         this.remux = opts.remux || require('./ts_remux').remuxTsToMp4;
         this.current = null;          /* the job whose file is on disk (or being made) */
