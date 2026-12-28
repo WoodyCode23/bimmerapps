@@ -82,7 +82,7 @@ class Sound {
     }
     file4(name) { return path.join(this.dir, name + '.wav'); }
     save(name, endAt, seconds) {
-        if (!this.on()) return false;
+        if (!this.on() || !/^[0-9A-Za-z._()-]{8,80}$/.test(name)) return false;
         const pcm = this.cut(endAt, seconds);
         if (!pcm) { this.log.info('sound: none for ' + name); return false; }
         try { fs.mkdirSync(this.dir, 0o700); } catch (e) { /* there */ }

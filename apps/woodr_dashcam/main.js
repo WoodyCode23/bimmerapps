@@ -40,6 +40,7 @@ const { Phone } = require('./phone');
 const runlogs = require('./runlogs');
 const { Length } = require('./length');
 const { Sound } = require('./sound');
+const { readReport } = require('./contreport');
 
 const W = 1600, H = 520;
 const CLIPS = '/var/opt/hdshare/ent/driverecorder';      /* the same folder, as this unit mounts it */
@@ -75,7 +76,7 @@ async function background(bg) {
     const cont = {
         asked: 0, seenCurrent: '', seenLast: null, liveAt: 0, told: '',
         on() { return st.loop && allowed() && settings.get('continuous') === true; },
-        report() { const r = shared.read('dashcam.recording.json', 6000); return r && r.state ? r : null; },
+        report() { return readReport(path.join(shared.DIR, 'dashcam.recording.json'), Date.now()); },
         live() { const r = this.on() ? this.report() : null; return r && r.state === 'recording' && r.current ? r : null; },
         /** the clip loop stays out of the way: files are coming, or may still come */
         leads() { return this.on() && (Date.now() - Math.max(this.liveAt, this.asked) < CONT_WAIT_MS); },

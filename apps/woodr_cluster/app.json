@@ -1,8 +1,8 @@
 {
   "id": "woodr_cluster",
   "title": "Cluster",
-  "description": "Your own instrument cluster, in two themes: Space (a star field that streams past with the speed, the revs and the speed as orbits around a planet and a moon) and a starter with two dials to copy and change. Off until \"Show my cluster\" is on. Read-only: signals in, pixels out.",
-  "version": "0.2.1",
+  "description": "Your own instrument cluster, in eight themes: Space, Deep sea, Storm, Volcano, Northern lights, Sound wave, Steampunk, and a starter with two dials to copy and change. Off until \"Show my cluster\" is on. Read-only: signals in, pixels out.",
+  "version": "0.3.1",
   "vendor": "custom",
   "loggingId": "OAB5",
   "iconGlyph": "live_data",
@@ -55,6 +55,30 @@
           "Space"
         ],
         [
+          "deep",
+          "Deep sea"
+        ],
+        [
+          "storm",
+          "Storm"
+        ],
+        [
+          "volcano",
+          "Volcano"
+        ],
+        [
+          "aurora",
+          "Northern lights"
+        ],
+        [
+          "sound",
+          "Sound wave"
+        ],
+        [
+          "steam",
+          "Steampunk"
+        ],
+        [
           "starter",
           "Starter dials"
         ]
@@ -63,10 +87,17 @@
     },
     {
       "key": "open",
-      "label": "Space: keep the middle open for the map (Waze)",
+      "label": "Keep the middle open for the map (Waze); not for the starter dials",
       "type": "bool",
       "default": true,
       "hudLabel": "Waze in the middle"
+    },
+    {
+      "key": "demo",
+      "label": "Demo for filming: made-up revs and speed (only in P, standing still; ends by itself)",
+      "type": "bool",
+      "default": false,
+      "hudLabel": "Cluster demo (parked)"
     },
     {
       "key": "speedUnit",

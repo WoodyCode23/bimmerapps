@@ -14,8 +14,10 @@ const G = require('./kit/gauges');
 const Car = require('./kit/car');
 const { Theme } = require('./theme');
 const { SpaceTheme } = require('./theme_space');
+const { LOOKS } = require('./looks');
 const { Canvas } = require('./kit/canvas');
 const { Trace } = require('./trace');
+const { Demo } = require('./demo');
 
 let ClusterRender = null;
 try { ClusterRender = require('./kit/cluster_render_client').ClusterRender; } catch (e) { /* reported when the setting is turned on */ }
@@ -27,6 +29,7 @@ async function background(bg) {
     const car = new Car({ log: bg.log, spec: bg.spec, settings: bg.settings, signals: bg.signals }, ['rpm', 'speed', 'gear'], {});
     const o = { ClusterRender, Canvas, log: bg.log, name: 'woodr_cluster', unit: () => bg.settings.get('speedUnit'), open: () => bg.settings.get('open') !== false };
     const themes = { space: new SpaceTheme(o), starter: new Theme(o) };
+    Object.keys(LOOKS).forEach((k) => { themes[k] = new SpaceTheme(o, LOOKS[k]); });
     const bgm = { car, theme: themes.space };
     /* one theme at a time: the other's layers come down first */
     const apply = () => {
@@ -35,7 +38,12 @@ async function background(bg) {
         bgm.theme.show(bg.settings.get('show') === true);
     };
     const trace = new Trace(bg.dataDir, bg.log);
-    car.onSample((d) => { bgm.theme.sample(d); trace.sample(d); }, () => {});
+    let filming = false;
+    const demo = new Demo({ on: () => bg.settings.get('demo') === true && bgm.theme.on, off: () => { bg.settings.set('demo', false); bg.log.info('cluster: demo off'); }, draw: (d) => bgm.theme.sample(d) });
+    const demoTimer = setInterval(() => { filming = demo.tick(Date.now()); }, 100);
+    if (demoTimer.unref) demoTimer.unref();
+    bg.settings.set('demo', false);                       /* never on by itself after a start */
+    car.onSample((d) => { demo.real(d, Date.now()); if (!filming || !demo.parked) bgm.theme.sample(d); trace.sample(d); }, () => {});
     bg.settings.onChange((k) => { if (k === 'show' || k === 'theme') apply(); else if ((k === 'speedUnit' || k === 'open') && bgm.theme.on) { bgm.theme.show(false); apply(); } });
     apply();
     process.on('exit', () => bgm.theme.show(false));

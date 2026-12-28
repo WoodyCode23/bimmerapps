@@ -6,6 +6,8 @@
  * Drawn like theme.js: shader layers only, one small message per new value, nothing sent per frame. The letters and
  * numbers go to the cluster once as three small one-byte pictures (about 620 KB together, sent when it is switched on).
  *
+ * A look (looks.js) puts another scene, dial and colours on the same layers; without one it is Space.
+ *
  * It keeps theme.js's rules: nothing below y 646, nothing that matters behind the PARK lamp or the driver camera,
  * few shaders (4), signals in and pixels out. Node 8.
  */
@@ -153,7 +155,8 @@ function warpOf(kmh) { const k = Math.max(0, Math.min(1, kmh / 200)); return { r
 
 class SpaceTheme {
     /** o: { ClusterRender, Canvas, log, name, unit() }; draws nothing until show(true) */
-    constructor(o) {
+    constructor(o, look) {
+        this.look = look || null; this.title = look ? look.title : 'Space';
         this.o = o; this.log = o.log; this.unit = o.unit || (() => 'kmh');
         this.cr = null; this.refs = []; this.states = {}; this.glides = {}; this.timer = null; this.kmh = 0;
     }
@@ -169,7 +172,7 @@ class SpaceTheme {
         cr.on('ready', () => { Object.keys(this.glides).forEach((k) => this.glides[k].again()); this.anim = 0; });
         cr.connect();
         this._up();
-        this.log.info('cluster: Space up (' + this.refs.length + ' layers, 3 shaders)');
+        this.log.info('cluster: ' + this.title + ' up (' + this.refs.length + ' layers, 3 shaders)');
     }
     _asset(w, h, px) {
         const ref = this.cr.asset({ target: 'panel', format: 'r8', w: w, h: h, sampling: 'bilinear' });
@@ -179,22 +182,23 @@ class SpaceTheme {
     _up() {
         const cr = this.cr, L = LAYOUT, C = this.o.Canvas, mph = this.unit() === 'mph', dial = mph ? DIAL.mph : DIAL.kmh;
         const quad = (o) => { const r = cr.effect(Object.assign({ target: 'panel' }, o)); if (r) this.refs.push(r); return r; };
-        this.sky = quad({ klass: 'ambient', x: L.back.x, y: L.back.y, w: L.back.w, h: L.back.h, fs: SKY_FS, blend: 'premultiplied' });
+        this.sky = quad({ klass: 'ambient', x: L.back.x, y: L.back.y, w: L.back.w, h: L.back.h, fs: this.look ? this.look.back : SKY_FS, blend: 'premultiplied' });
         const open = this.o.open ? this.o.open() === true : false;
         this.place = open ? L.openReadout : L.readout;
         cr.uniform(this.sky, 'u_open', [open ? 1 : 0]);
         this.travel = 0; this.travelAt = Date.now(); this.rate = 0; this.anim = 0;
         cr.uniform(this.sky, 'u_travel', [0]); cr.uniform(this.sky, 'u_warp', [0]);
         const orbit = (name, g, max, every, scale, title, red) => {
-            const r = quad({ klass: 'content', z: 0, x: g.cx - g.d / 2, y: g.cy - g.d / 2, w: g.d, h: g.d, fs: ORBIT_FS, blend: 'premultiplied' });
+            const r = quad({ klass: 'content', z: 0, x: g.cx - g.d / 2, y: g.cy - g.d / 2, w: g.d, h: g.d, fs: this.look ? this.look.dial : ORBIT_FS, blend: 'premultiplied' });
             const pic = this._asset(g.d, g.d, labelsPicture(C, g.d, max, every, scale, title));
             if (pic) cr.bind(r, 'u_labels', pic);
             cr.uniform(r, 'u_a', [max / every, red, pic ? 1 : 0, 0]);
-            cr.uniform(r, 'u_color', g.color); cr.uniform(r, 'u_planet', g.planet); cr.uniform(r, 'u_fill', [0]);
+            cr.uniform(r, 'u_color', this.look ? this.look[name] : g.color); cr.uniform(r, 'u_planet', g.planet); cr.uniform(r, 'u_fill', [0]);
             this.glides[name] = new Glide(cr, r, 'u_fill', max);
         };
         orbit('rev', L.rev, L.rev.max, 1000, 1000, 'RPM x1000', L.rev.red / L.rev.max);
         orbit('speed', L.speed, dial.max, dial.step, 1, mph ? 'MPH' : 'KM/H', 2);
+        if (this.look) { cr.uniform(this.sky, 'u_revs', [0]); this.glides.scene = new Glide(cr, this.sky, 'u_revs', L.rev.max); }
         const font = this._asset(CELL.w * CELL.chars.length, CELL.h, digitsPicture(C));
         const digits = (g, cells, color, codes) => {
             const r = quad({ klass: 'overlay', x: g.x, y: g.y, w: g.w, h: g.h, fs: DIGITS_FS, blend: 'premultiplied' });
@@ -202,8 +206,8 @@ class SpaceTheme {
             cr.uniform(r, 'u_color', color); cr.uniform(r, 'u_cells', [cells]); cr.uniform(r, 'u_d', codes);
             return r;
         };
-        this.speedRef = digits(this.place, 3, [0.95, 0.97, 1.0, 1.0], speedCodes(0));
-        this.gearRef = digits(open ? L.openGear : L.gear, 1, open ? [0.95, 0.97, 1.0, 1.0] : [0.55, 0.85, 1.0, 1.0], [13, BLANK, BLANK, BLANK]);
+        this.speedRef = digits(this.place, 3, this.look ? this.look.number : [0.95, 0.97, 1.0, 1.0], speedCodes(0));
+        this.gearRef = digits(open ? L.openGear : L.gear, 1, this.look ? (open ? this.look.number : this.look.gear) : open ? [0.95, 0.97, 1.0, 1.0] : [0.55, 0.85, 1.0, 1.0], [13, BLANK, BLANK, BLANK]);
         this.digits = speedCodes(0).join(); this.gearKey = 13; this.blanks = 0; this._centre(speedCodes(0));
         this._fly();
         this.timer = setInterval(() => this._fly(), WARP_EVERY_MS);
@@ -224,6 +228,7 @@ class SpaceTheme {
     _fly() {
         if (!this.cr || !this.sky) return;
         const now = Date.now(), w = warpOf(this.kmh);
+        if (this.look) w.rate = this.look.clock[0] + this.look.clock[1] * w.warp;
         this.travel = (this.travel + this.rate * Math.min(WARP_KEYS_MS, now - this.travelAt) / 1000) % 1;
         this.travelAt = now; this.rate = w.rate;
         this.anim = this.cr.animate(this.sky, { property: 'uniform', name: 'u_travel', anim: this.anim || undefined,
@@ -234,7 +239,7 @@ class SpaceTheme {
     sample(d) {
         if (!this.cr || !d) return;
         const now = Date.now();
-        if (typeof d.rpm === 'number') this.glides.rev.set(d.rpm, now);
+        if (typeof d.rpm === 'number') { this.glides.rev.set(d.rpm, now); if (this.glides.scene) this.glides.scene.set(d.rpm, now); }
         if (typeof d.speed === 'number') {
             this.kmh = d.speed;
             const v = this.unit() === 'mph' ? d.speed * 0.621371 : d.speed, dig = speedCodes(v);
