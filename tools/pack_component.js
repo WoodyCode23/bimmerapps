@@ -13,7 +13,9 @@ const stage = fs.mkdtempSync(path.join(require('os').tmpdir(), 'pack-'));
 fs.mkdirSync(path.join(stage, 'files'));
 fs.mkdirSync(path.join(stage, 'units'));
 (c.files || []).forEach((f) => {
-    const data = fs.readFileSync(path.join(src, f.path)).toString('utf8').replace(/\r\n/g, '\n');   /* text files: LF on the car */
+    const raw = fs.readFileSync(path.join(src, f.path));
+    /* a program goes in byte for byte; a text file gets LF for the car */
+    const data = raw.includes(0) ? raw : Buffer.from(raw.toString('utf8').replace(/\r\n/g, '\n'));
     f.sha256 = crypto.createHash('sha256').update(data).digest('hex');
     fs.mkdirSync(path.dirname(path.join(stage, 'files', f.path)), { recursive: true });
     fs.writeFileSync(path.join(stage, 'files', f.path), data);

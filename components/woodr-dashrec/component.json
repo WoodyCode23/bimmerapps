@@ -1,7 +1,7 @@
 {
   "id": "woodr-dashrec",
   "kind": "tool",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Dashcam continuous recorder",
   "description": "Records the camera unit's own stream in one minute files with nothing missing between them, while the Dashcam app asks for it. Needs the Dashcam clip keeper, which removes the oldest. Not yet tried on a car.",
   "mguHmi": ["ID7"],
