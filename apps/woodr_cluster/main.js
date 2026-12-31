@@ -5,7 +5,7 @@
  *
  * OFF BY DEFAULT: it draws nothing until its one setting, "Show my cluster", is on. Then it puts a few shader layers
  * on the cluster's panel (theme.js) and the renderer turns the needles itself: one small message per new value,
- * nothing per frame, no pixels uploaded. Switching the setting off takes every layer down.
+ * no pixels uploaded; only a moving background gets one small number about 30 times a second. Switching the setting off takes every layer down.
  *
  * Read-only: it reads the engine speed, the car's speed and the gear, and sends nothing to the car.
  */
@@ -61,7 +61,7 @@ mgu.run({
             G.panel(cv, t, 24, 44, 1552, 468, 'Cluster');
             const on = settings.get('show') === true, i = bgm.theme.info();
             const rows = on
-                ? ['Your cluster is on: ' + i.layers + ' layers, ' + i.shaders + ' shaders, no pixels sent.',
+                ? ['Your cluster is on: ' + i.layers + ' layers, ' + i.shaders + ' shaders, no pictures sent while driving.',
                     'The needles are turned by the cluster itself: one small message when a value changes.']
                 : ['Your cluster is off. Nothing is drawn on the cluster.',
                     'Turn on "Show my cluster" in Settings to draw it: two dials with needles, the speed and the gear.'];

@@ -3,7 +3,8 @@
  * theme_space.js - "Space": a star field that streams past as fast as the car goes, the revs as a glowing orbit
  * around a planet on the left, the speed as one around a moon on the right, the speed and gear in the middle.
  *
- * Drawn like theme.js: shader layers only, one small message per new value, nothing sent per frame. The letters and
+ * Drawn like theme.js: shader layers only, one small message per new value, and one small number about 30 times a second
+ * for the moving background. The letters and
  * numbers go to the cluster once as three small one-byte pictures (about 620 KB together, sent when it is switched on).
  *
  * A look (looks.js) puts another scene, dial and colours on the same layers; without one it is Space.
@@ -26,7 +27,9 @@ const LAYOUT = {
 const DIAL = { mph: { max: 200, step: 40 }, kmh: { max: 320, step: 40 } };
 const CELL = { w: 64, h: 120, chars: '0123456789PRN- ' };           /* the digit picture: one row of cells */
 const BLANK = 14;
-const WARP_EVERY_MS = 1000, WARP_KEYS_MS = 4000;                    /* the stars' travel is sent this often, this far ahead */
+/* The stars' travel is sent this often, as a plain number. It was one renderer animation a second, 4 s ahead: on a G80 the
+ * cluster did not play it, so the stars stood still and jumped once a second (measured from a video, 2026-12-31). */
+const FLY_MS = 33, LATE_MS = 250;
 
 const HEAD = ['#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif', 'varying vec2 v_uv;'];
 
@@ -169,7 +172,7 @@ class SpaceTheme {
         const cr = this.cr = new this.o.ClusterRender(this.o.name || 'woodr_cluster');
         cr.on('layer', (ref, s, why) => { this.states[ref] = s; if (s === 'error') this.log.warn('cluster: layer ' + ref + ' ' + s + (why ? ' (' + why + ')' : '')); });
         cr.on('refused', (op, ref, why) => this.log.warn('cluster: ' + op + ' ' + ref + ' refused: ' + why));
-        cr.on('ready', () => { Object.keys(this.glides).forEach((k) => this.glides[k].again()); this.anim = 0; });
+        cr.on('ready', () => { Object.keys(this.glides).forEach((k) => this.glides[k].again()); });
         cr.connect();
         this._up();
         this.log.info('cluster: ' + this.title + ' up (' + this.refs.length + ' layers, 3 shaders)');
@@ -186,7 +189,7 @@ class SpaceTheme {
         const open = this.o.open ? this.o.open() === true : false;
         this.place = open ? L.openReadout : L.readout;
         cr.uniform(this.sky, 'u_open', [open ? 1 : 0]);
-        this.travel = 0; this.travelAt = Date.now(); this.rate = 0; this.anim = 0;
+        this.travel = 0; this.travelAt = Date.now(); this.rate = 0;
         cr.uniform(this.sky, 'u_travel', [0]); cr.uniform(this.sky, 'u_warp', [0]);
         const orbit = (name, g, max, every, scale, title, red) => {
             const r = quad({ klass: 'content', z: 0, x: g.cx - g.d / 2, y: g.cy - g.d / 2, w: g.d, h: g.d, fs: this.look ? this.look.dial : ORBIT_FS, blend: 'premultiplied' });
@@ -210,7 +213,7 @@ class SpaceTheme {
         this.gearRef = digits(open ? L.openGear : L.gear, 1, this.look ? (open ? this.look.number : this.look.gear) : open ? [0.95, 0.97, 1.0, 1.0] : [0.55, 0.85, 1.0, 1.0], [13, BLANK, BLANK, BLANK]);
         this.digits = speedCodes(0).join(); this.gearKey = 13; this.blanks = 0; this._centre(speedCodes(0));
         this._fly();
-        this.timer = setInterval(() => this._fly(), WARP_EVERY_MS);
+        this.timer = setInterval(() => this._fly(), FLY_MS);
         if (this.timer.unref) this.timer.unref();
     }
     _down() {
@@ -224,15 +227,14 @@ class SpaceTheme {
         const blanks = dig.slice(0, 3).filter((c) => c === BLANK).length;
         if (blanks !== this.blanks) { this.blanks = blanks; this.cr.set(this.speedRef, { x: Math.round(this.place.x - blanks * this.place.w / 6) }); }
     }
-    /** once a second: the stars go on from where they are at the speed the car has now */
+    /** the stars go on from where they are, by the time that really went by, at the speed the car has now */
     _fly() {
         if (!this.cr || !this.sky) return;
-        const now = Date.now(), w = warpOf(this.kmh);
+        const now = Date.now(), dt = Math.max(0, Math.min(LATE_MS, now - this.travelAt)) / 1000, w = warpOf(this.kmh);
         if (this.look) w.rate = this.look.clock[0] + this.look.clock[1] * w.warp;
-        this.travel = (this.travel + this.rate * Math.min(WARP_KEYS_MS, now - this.travelAt) / 1000) % 1;
-        this.travelAt = now; this.rate = w.rate;
-        this.anim = this.cr.animate(this.sky, { property: 'uniform', name: 'u_travel', anim: this.anim || undefined,
-            keys: '0:' + this.travel.toFixed(4) + ' ' + WARP_KEYS_MS + ':' + (this.travel + w.rate * WARP_KEYS_MS / 1000).toFixed(4) }) || this.anim;
+        this.rate += (w.rate - this.rate) * Math.min(1, dt * 5);
+        this.travel = (this.travel + this.rate * dt) % 1; this.travelAt = now;
+        this.cr.uniform(this.sky, 'u_travel', [Math.round(this.travel * 1e5) / 1e5]);
         if (this.warp === undefined || Math.abs(w.warp - this.warp) > 0.004) { this.warp = w.warp; this.cr.uniform(this.sky, 'u_warp', [Math.round(w.warp * 1000) / 1000]); }
     }
     /** the car's values; each changed value is one small message */
