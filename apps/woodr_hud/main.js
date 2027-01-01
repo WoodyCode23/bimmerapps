@@ -33,6 +33,7 @@ const { Song } = require('./song');
 const { Smooth, barDirty, rowsOf, SEEN, MARKS, MARK_LABEL, MARKBAR, markAt, markStep, drawMark, GEAR, gearText, drawGear, coldZones, drawBar, barFill, drawSong, drawCard, CARD, PLACES } = require('./strip');
 const shared = require('./shared');
 const { RevFx } = require('./revfx');
+const { Follow } = require('./palette');
 const { RpmFast } = require('./rpmfast');
 const fs = require('fs');
 const path = require('path');
@@ -430,6 +431,12 @@ async function background(bg) {
     let barWant = null;          /* what the bar should show now: { test: rpm or null, flash }, or null for no bar */
     const smooth = new Smooth();
     let rateSaid = 0;
+    /* the Cluster app's theme, when it asks the head-up display to match (palette.js) */
+    const follow = new Follow(() => shared.read('cluster.theme.json', 20000));
+    let pal = null;
+    const palTimer = setInterval(() => { const p = follow.look(); if (p !== pal) { pal = p; log.info('colours: ' + (p ? 'the cluster\'s ' + p.id : 'its own')); } }, 1000);
+    if (palTimer.unref) palTimer.unref();
+    const palId = () => (pal ? pal.id : '');
     let revfx = null;            /* the bar drawn by the cluster itself (revfx.js); the picture below is the fallback */
     const useFx = () => settings.get('barDraw') !== 'picture' && !(revfx && revfx.failed);
     function hidePicture() { if (barLayer && cr) { cr.drop(barLayer); } barLayer = 0; barKey = ''; barGeom = ''; barVisible = false; }
@@ -440,7 +447,7 @@ async function background(bg) {
         if (useFx()) {
             if (!revfx) revfx = new RevFx(cr, log, Canvas);
             hidePicture();
-            if (revfx.show(g, rpm, zonesNow(), blink, Date.now(), at)) return;
+            if (revfx.show(g, rpm, zonesNow(), blink, Date.now(), at, pal)) return;
         } else if (revfx) revfx.hide();
         if (geom !== barGeom) { hideBar(); barGeom = geom; }
         if (!barLayer) {
@@ -449,10 +456,10 @@ async function background(bg) {
             barVisible = true; barZone = ''; barFilled = -1;
         }
         const filled = barFill(g.w, g.h, rpm);
-        const z = zonesNow(), zone = z.yellow + '|' + z.red, key = filled + '|' + zone;
+        const z = zonesNow(), zone = z.yellow + '|' + z.red + '|' + palId(), key = filled + '|' + zone;
         if (key !== barKey) {
             const cv = new Canvas(g.w, g.h);
-            drawBar(cv, g.w, g.h, filled, { yellow: z.yellow, red: z.red });
+            drawBar(cv, g.w, g.h, filled, { yellow: z.yellow, red: z.red }, pal);
             /* the whole picture the first time and when the zones move; after that only the part between the old
              * fill and the new one, which is what lets it be drawn 30 times a second */
             const part = zone === barZone && barFilled >= 0 ? barDirty(g.w, g.h, barFilled, filled) : null;
@@ -470,7 +477,7 @@ async function background(bg) {
         /* as a card at the bottom right (the default), or the older single line at the top */
         const card = settings.get('songLook') !== 'line';
         const g = card ? CARD : place().song;
-        const key = JSON.stringify(g) + now.title + '|' + now.artist + '|' + (p ? Math.ceil(p.left) : '') + '|' + (card ? song.coverId : '');
+        const key = JSON.stringify(g) + now.title + '|' + now.artist + '|' + (p ? Math.ceil(p.left) : '') + '|' + (card ? song.coverId : '') + '|' + palId();
         if (key === songKey && songLayer) return;
         const geom = JSON.stringify(g);
         if (songLayer && geom !== songGeom) hideSong();      /* moved: a new layer; otherwise the same one is drawn on again */
@@ -480,7 +487,7 @@ async function background(bg) {
             songGeom = geom;
         }
         const cv = new Canvas(g.w, g.h);
-        (card ? drawCard : drawSong)(cv, g.w, g.h, { title: now.title, artist: now.artist, left: p ? p.left : null, frac: p ? p.frac : null, cover: song.cover });
+        (card ? drawCard : drawSong)(cv, g.w, g.h, { title: now.title, artist: now.artist, left: p ? p.left : null, frac: p ? p.frac : null, cover: song.cover }, pal);
         cr.pixels(songLayer, null, Buffer.from(cv.d.buffer || cv.d));
         songKey = key;
     }
@@ -501,7 +508,7 @@ async function background(bg) {
     function showGear(d, running, stage) {
         const t = settings.get('gear') !== false && running ? gearText(d) : null;
         if (!t) { hideGear(); return; }
-        const hot = stage === 'red' || stage === 'flash', key = t.big + '|' + t.small + '|' + (hot ? 1 : 0);
+        const hot = stage === 'red' || stage === 'flash', key = t.big + '|' + t.small + '|' + (hot ? 1 : 0) + '|' + palId();
         if (!gearLayer) {
             gearLayer = cr.image({ target: 'hud', klass: 'overlay', z: 7, x: GEAR.x, y: GEAR.y, w: GEAR.w, h: GEAR.h, iw: GEAR.w, ih: GEAR.h, fps: 6, sampling: 'nearest' });
             if (!gearLayer) { log.warn('gear layer refused'); return; }
@@ -509,7 +516,7 @@ async function background(bg) {
         }
         if (key === gearKey) return;
         const cv = new Canvas(GEAR.w, GEAR.h);
-        drawGear(cv, GEAR.w, GEAR.h, t, hot);
+        drawGear(cv, GEAR.w, GEAR.h, t, hot, pal);
         cr.pixels(gearLayer, null, Buffer.from(cv.d.buffer || cv.d));
         if (!gearKey) log.info('gear: shown (' + t.big + (t.small ? ' ' + t.small : '') + ')');
         gearKey = key;
@@ -524,7 +531,7 @@ async function background(bg) {
         const now = settings.get('song') !== false && settings.get('songCluster') === true ? song.now : null;
         if (!now) { hideClusterSong(); return; }
         const p = song.progress(), g = clusterBox(), geom = JSON.stringify(g);
-        const key = geom + now.title + '|' + now.artist + '|' + (p && typeof p.frac === 'number' ? Math.floor(p.frac * 40) : '') + '|' + song.coverId;
+        const key = geom + now.title + '|' + now.artist + '|' + (p && typeof p.frac === 'number' ? Math.floor(p.frac * 40) : '') + '|' + song.coverId + '|' + palId();
         if (key === clusterKey && clusterLayer) return;
         if (clusterLayer && geom !== clusterGeom) hideClusterSong();
         if (!clusterLayer) {
@@ -534,7 +541,7 @@ async function background(bg) {
             log.info('song: on the cluster at ' + g.x + ',' + g.y + ' ' + g.w + 'x' + g.h);
         }
         const cv = new Canvas(CARD.w, CARD.h);
-        drawCard(cv, CARD.w, CARD.h, { title: now.title, artist: now.artist, left: null, frac: p ? p.frac : null, cover: song.cover });
+        drawCard(cv, CARD.w, CARD.h, { title: now.title, artist: now.artist, left: null, frac: p ? p.frac : null, cover: song.cover }, pal);
         cr.pixels(clusterLayer, null, Buffer.from(cv.d.buffer || cv.d));
         clusterKey = key;
     }
@@ -590,7 +597,7 @@ async function background(bg) {
     const wazeTimer = setInterval(() => { waze.poll().then(() => { st.box = waze.hudBox(); syncSize(); }).catch(() => {}); }, 15000);
     waze.poll().then(() => { st.box = waze.hudBox(); }).catch(() => {});
 
-    process.on('exit', () => { [menuTimer, gateTimer, shiftTimer, barTimer, wazeTimer, markTimer].forEach(clearInterval); if (markLayer && cr) { try { cr.drop(markLayer); } catch (e) { /* going */ } } closeMenu(); hideFrame(); hideBar(); hideSong(); hideGear(); hideClusterSong(); if (cr) { try { cr.close(); } catch (e) { /* going */ } } });
+    process.on('exit', () => { [menuTimer, gateTimer, shiftTimer, barTimer, wazeTimer, markTimer, palTimer].forEach(clearInterval); if (markLayer && cr) { try { cr.drop(markLayer); } catch (e) { /* going */ } } closeMenu(); hideFrame(); hideBar(); hideSong(); hideGear(); hideClusterSong(); if (cr) { try { cr.close(); } catch (e) { /* going */ } } });
     return { st: st, items: items, waze: waze, pick: pick, act: act, song: song };
 }
 

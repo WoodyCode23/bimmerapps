@@ -15,6 +15,7 @@
  * the picture for the rest of the run.
  */
 const { RPM_FULL, band, barMasks } = require('./strip');
+const { rgb } = require('./palette');
 
 const BAR_FS = `#version 100
 precision mediump float;
@@ -23,9 +24,11 @@ uniform float u_fill;
 uniform float u_on;
 uniform vec4 u_geo;
 uniform vec4 u_zone;
+uniform vec4 u_low;
+uniform vec4 u_high;
+uniform vec4 u_off;
+uniform vec4 u_edge;
 varying vec2 v_uv;
-const vec3 WHITE = vec3(0.902, 0.902, 0.918);
-const vec3 OFF = vec3(0.165, 0.165, 0.192);
 const vec3 YELLOW = vec3(1.0, 0.827, 0.302);
 const vec3 ACCENT = vec3(1.0, 0.122, 0.239);
 const vec3 TRACK = vec3(0.29, 0.071, 0.125);
@@ -38,11 +41,13 @@ void main() {
     if (p.y >= y0 && p.y <= y1) {
         float f = (p.x - lean * (y1 - p.y) / (y1 - y0)) / span;
         if (f >= 0.0 && f <= 1.0) {
-            vec3 col = f < u_zone.y ? OFF : TRACK;
+            vec3 col = f < u_zone.y ? u_off.rgb : TRACK;
             if (f <= fill) {
-                col = f < u_zone.x ? WHITE : (f < u_zone.y ? YELLOW : ACCENT);
+                vec3 base = mix(u_low.rgb, u_high.rgb, f / max(u_zone.x, 0.01));
+                base = mix(base, u_edge.rgb, u_edge.a * (1.0 - smoothstep(0.0, 0.1, fill - f)));
+                col = f < u_zone.x ? base : (f < u_zone.y ? YELLOW : ACCENT);
                 if (p.y > y0 + (y1 - y0) * 0.55) col *= 0.75;
-                if (fill * span > 4.0 && (fill - f) * span < 3.0) col = vec3(1.0);
+                if (fill * span > 4.0 && (fill - f) * span < 3.0) col = u_edge.rgb;
             }
             float k = f * u_zone.w;
             float near = floor(k + 0.5);
@@ -61,6 +66,10 @@ void main() {
     gl_FragColor = vec4(c.rgb, c.a * u_on);
 }`;
 
+/* without a theme: white, no glow */
+const PLAIN = { low: [0.902, 0.902, 0.918, 1], high: [0.902, 0.902, 0.918, 1], off: [0.165, 0.165, 0.192, 1], edge: [1, 1, 1, 0] };
+function colours(p) { return p ? { low: rgb(p.low).concat(1), high: rgb(p.high).concat(1), off: rgb(p.off).concat(1), edge: rgb(p.edge).concat(0.6) } : PLAIN; }
+
 const MIN_GAP_MS = 25;     /* two values closer than this (a speed and an engine speed together) count as one */
 const LEAD = 0.9;          /* how much of the revs' own movement is guessed ahead: with less, a steady pull lags and steps */
 const RATE_MS = 50;        /* how long the revs' own speed is averaged over */
@@ -71,7 +80,7 @@ const clamp01 = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
 class RevFx {
     constructor(cr, log, Canvas) {
         this.cr = cr; this.log = log; this.Canvas = Canvas;
-        this.layer = 0; this.nums = 0; this.geom = ''; this.zone = ''; this.failed = false;
+        this.layer = 0; this.nums = 0; this.geom = ''; this.zone = ''; this.pal = null; this.failed = false;
         this.anim = 0; this.blinkAnim = 0; this.blinking = false;
         this.path = null;                 /* the keys last sent: { t, keys: [[ms, fill], ...] } */
         this.last = null; this.lastAt = 0; this.rate = 0; this.every = 0; this.n = 0; this.sent = 0;
@@ -150,7 +159,7 @@ class RevFx {
         cr.uniform(this.layer, 'u_geo', [g.w, g.h, b.y0, b.lean]);
         cr.uniform(this.layer, 'u_on', [1]);
         cr.uniform(this.layer, 'u_fill', [this.at(Date.now())]);
-        this.zone = ''; this.path = null; this.anim = 0; this.blinkAnim = 0; this.blinking = false;
+        this.zone = ''; this.pal = null; this.path = null; this.anim = 0; this.blinkAnim = 0; this.blinking = false;
         this.log.info('rev bar: drawn by the cluster (shader layer ' + this.layer + ')');
         return true;
     }
@@ -159,11 +168,17 @@ class RevFx {
      * shift } rpm; flash: at the shift point. Called often (every 16 ms or so): a message goes only when the car
      * reported a new value, the zones moved or the blink starts or stops. at: when that value arrived (now, if absent).
      */
-    show(g, rpm, zones, flash, now, at) {
+    show(g, rpm, zones, flash, now, at, palette) {
         if (this.failed || !this.cr) return false;
         const geom = JSON.stringify(g);
         if (geom !== this.geom) { const keep = this.at(now); this.hide(); this.shown = keep; this.geom = geom; if (!this._make(g)) return false; }
         const cr = this.cr, b = band(g.w, g.h);
+        const pal = palette ? palette.id : 'plain';
+        if (pal !== this.pal) {
+            const c = colours(palette);
+            ['low', 'high', 'off', 'edge'].forEach((k) => cr.uniform(this.layer, 'u_' + k, c[k]));
+            this.pal = pal;
+        }
         const zone = zones.yellow + '|' + zones.red;
         if (zone !== this.zone) {
             cr.uniform(this.layer, 'u_zone', [clamp01(zones.yellow / RPM_FULL), clamp01(zones.red / RPM_FULL), b.tall ? 1 : 0, RPM_FULL / 1000]);

@@ -12,6 +12,9 @@
  *               from the shift rpm, your light back when you lift. The defaults (5500 / 6300 / 6800) are the
  *               same steps the gear on the head-up display goes through. The light takes a change every 1.5 s, so these are stages, not a needle.
  *
+ *   Theme       while the Cluster app shows a theme and its "Match" setting includes the lights: the nearest
+ *               of the car's colours, and yours back afterwards (themelight.js).
+ *
  * Runs in the background (autostart). Never leaves a temporary effect behind: rev-follow and flashes are
  * put back field for field from what the car reported, also when the app stops.
  */
@@ -23,6 +26,8 @@ const { HudClaim } = require('./kit/hud_claim');
 const { Light, NAMES, SWATCH } = require('./light');
 const { Taps } = require('./taps');
 const shared = require('./shared');
+const { ThemeLight } = require('./themelight');
+const path = require('path');
 
 const W = 1600, H = 520;
 const CYCLES = {
@@ -38,9 +43,12 @@ const AMBER = 4;                     /* the step before red: preset 4 is red low
 async function background(bg) {
     const { log, settings } = bg;
     const light = new Light(bg);
+    const st = { stage: 0, home: null, cycleAt: -1, revOn: settings.get('revFollow') === true, lastTap: null, redline: false, garage: 0 };
+    const theme = new ThemeLight({ light: light, log: log, file: path.join(bg.dataDir, 'own-light.json'),
+        read: () => shared.read('cluster.theme.json', 20000), busy: () => !!(st.stage || st.garage) });
+    const flash = () => light.flash(() => theme.rest('flash'));
     await light.start();
     const car = new Car(bg, ['rpm', 'speed']);
-    const st = { stage: 0, home: null, cycleAt: -1, revOn: settings.get('revFollow') === true, lastTap: null, redline: false, garage: 0 };
 
     /* your colour when the app starts is "home": the double-tap cycle starts and ends there */
     const homeTimer = setInterval(() => { if (st.home === null && light.state.own) st.home = light.state.own; }, 1000);
@@ -61,7 +69,7 @@ async function background(bg) {
         if (settings.get('taps') !== true) return;
         st.lastTap = { n: n, at: Date.now() };
         if (n === 4) nextColour();                  /* 2 taps belong to Warm-Up HUD (hide / show) */
-        else if (n === 6) { st.revOn = !st.revOn; settings.set('revFollow', st.revOn); light.flash(); }
+        else if (n === 6) { st.revOn = !st.revOn; settings.set('revFollow', st.revOn); flash(); }
     });
     await taps.start();
 
@@ -79,7 +87,7 @@ async function background(bg) {
         const rpm = d && typeof d.rpm === 'number' ? d.rpm : null;
         st.redline = HudClaim.others('woodr_ambient').indexOf('redline') >= 0;
         const want = st.revOn && rpm !== null && rpm > ENGINE_RPM && (settings.get('revRedlineOnly') === false || st.redline);
-        if (!want) { if (st.stage) { st.stage = 0; st.garage = 0; light.back('rev-follow off'); } return; }
+        if (!want) { if (st.stage) { st.stage = 0; st.garage = 0; theme.rest('rev-follow off'); } return; }
         const warn = Number(settings.get('warnRpm')) || 6300, shift = Number(settings.get('shiftRpm')) || 6800;
         const amber = settings.get('revAmber') === false ? warn : Math.min(warn, Number(settings.get('amberRpm')) || 5500);
         /* where stages 1 (amber), 2 (red) and 3 (red, full brightness) start; with amber off, 1 starts where 2 does and is never shown */
@@ -89,7 +97,7 @@ async function background(bg) {
         if (s < st.stage && rpm >= starts[st.stage] - HYST) s = st.stage;
         if (s === st.stage) return;
         st.stage = s;
-        if (s === 0) { st.garage = 0; light.back('below ' + amber); }
+        if (s === 0) { st.garage = 0; theme.rest('below ' + amber); }
         else if (s === 1) light.temp(AMBER, null, 'rev-follow: half red from ' + amber);
         else if (s === 2) light.temp(3, null, 'rev-follow: red from ' + warn);
         else light.temp(3, 254, 'rev-follow: shift ' + shift);
@@ -114,19 +122,22 @@ async function background(bg) {
         if (want === st.garage) return;
         st.garage = want;
         if (want) light.temp(want, null, 'garage ' + (want === 3 ? 'open' : 'closed'));
-        else light.back('garage: nothing to show');
+        else theme.rest('garage: nothing to show');
     }
     const garageTimer = setInterval(() => { try { garageTick(); } catch (e) { log.warn('garage: ' + e); } }, 1000);
     if (garageTimer.unref) garageTimer.unref();
 
+    const themeTimer = setInterval(() => { try { theme.tick(Date.now()); } catch (e) { log.warn('theme light: ' + e); } }, 1000);
+    if (themeTimer.unref) themeTimer.unref();
+
     settings.onChange((key) => {
-        if (key === 'brightness') { if (settings.get('brightness') === 'menu') light.back('brightness to menu'); else applyBrightness(); }
+        if (key === 'brightness') { if (settings.get('brightness') === 'menu') theme.rest('brightness to menu'); else applyBrightness(); }
         if (key === 'revFollow') st.revOn = settings.get('revFollow') === true;
     });
     setTimeout(applyBrightness, 3000);
 
-    process.on('exit', () => { clearInterval(homeTimer); clearInterval(revTimer); clearInterval(garageTimer); taps.stop(); light.stop(); });
-    return { light: light, st: st, nextColour: nextColour };
+    process.on('exit', () => { clearInterval(homeTimer); clearInterval(revTimer); clearInterval(garageTimer); clearInterval(themeTimer); taps.stop(); light.stop(); });
+    return { light: light, st: st, theme: theme, flash: flash, nextColour: nextColour };
 }
 
 mgu.run({
@@ -167,7 +178,7 @@ mgu.run({
             [['menu', 'Menu'], ['boost', 'Boost'], ['max', 'Max']].forEach(([k, label], i) =>
                 button(cv, t, 988 + i * 192, 100, 180, label, b === k, 'b' + k, () => { settings.set('brightness', k); return render(); }));
             button(cv, t, 988, 172, 276, 'Rev-follow: ' + (st.revOn ? 'ON' : 'off'), st.revOn, 'rev', () => { settings.set('revFollow', !st.revOn); st.revOn = !st.revOn; return render(); });
-            button(cv, t, 1276, 172, 276, 'Flash', false, 'flash', () => { light.flash(); return render(); });
+            button(cv, t, 1276, 172, 276, 'Flash', false, 'flash', () => { bgm.flash(); return render(); });
             button(cv, t, 988, 244, 564, 'Next colour (same as 4 taps)', false, 'next', () => { bgm.nextColour(); return render(); });
 
             let y = 336;
@@ -177,6 +188,7 @@ mgu.run({
             line('Half red / red / shift', (settings.get('revAmber') === false ? 'off' : (settings.get('amberRpm') || 5500)) + ' / ' + (settings.get('warnRpm') || 6300) + ' / ' + (settings.get('shiftRpm') || 6800) + ' rpm');
             if (st.lastTap && Date.now() - st.lastTap.at < 8000) line('Last taps', st.lastTap.n + ' taps', '#2fd27a');
             if (st.garage) line('Garage', st.garage === 3 ? 'a door is open: red' : 'closed: green', st.garage === 3 ? '#ff3b30' : '#2fd27a');
+            if (bgm.theme.n) line('Cluster theme', 'cabin matches it');
             line('Writes', String(light.writes) + (light.inEffect ? ' · effect on' : ''));
 
             G.frame(cv, t, ['Ambient Studio'], 0, []);

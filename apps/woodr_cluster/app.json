@@ -2,7 +2,7 @@
   "id": "woodr_cluster",
   "title": "Cluster",
   "description": "Your own instrument cluster, in eight themes: Space, Deep sea, Storm, Volcano, Northern lights, Sound wave, Steampunk, and a starter with two dials to copy and change. Off until \"Show my cluster\" is on. Read-only: signals in, pixels out.",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "vendor": "custom",
   "loggingId": "OAB5",
   "iconGlyph": "live_data",
@@ -95,6 +95,27 @@
       "type": "bool",
       "default": true,
       "hudLabel": "Waze in the middle"
+    },
+    {
+      "key": "match",
+      "label": "Match the theme (needs HUD and Ambient Studio)",
+      "type": "choice",
+      "default": "all",
+      "options": [
+        [
+          "all",
+          "HUD and cabin lights"
+        ],
+        [
+          "hud",
+          "HUD only"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ],
+      "hudLabel": "Match theme"
     },
     {
       "key": "demo",

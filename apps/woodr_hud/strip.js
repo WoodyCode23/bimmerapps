@@ -47,18 +47,18 @@ function coldZones(zones, cold) {
 }
 
 /** the rev bar filled to `fill` pixels (see barFill): white, then yellow from zones.yellow rpm, then red from zones.red */
-function drawBar(cv, w, h, fill, zones) {
+function drawBar(cv, w, h, fill, zones, pal) {
     const b = band(w, h), xOf = (rpm) => rpm / RPM_FULL * b.span;
     const yellow = Math.min(RPM_FULL, Math.max(0, Number(zones && zones.yellow) || 5500)), red = Math.min(RPM_FULL, Math.max(yellow, Number(zones && zones.red) || 6300));
     const slab = (xa, xb, c) => { if (xb > xa) cv.quad([[xa + b.lean, b.y0], [xb + b.lean, b.y0], [xb, b.y1], [xa, b.y1]], c); };
     fill = Math.max(0, Math.min(b.span, fill));
-    slab(0, xOf(red), OFF);
+    slab(0, xOf(red), pal ? pal.off : OFF);
     slab(xOf(red), b.span, RED_TRACK);
-    [[0, yellow, WHITE], [yellow, red, YELLOW], [red, RPM_FULL, ACCENT]].forEach((z) => slab(xOf(z[0]), Math.min(fill, xOf(z[1])), z[2]));
+    [[0, yellow, pal ? pal.high : WHITE], [yellow, red, YELLOW], [red, RPM_FULL, ACCENT]].forEach((z) => slab(xOf(z[0]), Math.min(fill, xOf(z[1])), z[2]));
     /* depth: the lower part of the band a little darker, and a bright leading edge */
     const ym = b.y0 + (b.y1 - b.y0) * 0.55, lm = Math.round((b.y1 - ym) * LEAN);
     if (fill > 0) cv.quad([[lm, ym], [fill + lm, ym], [fill, b.y1], [0, b.y1]], [0, 0, 0, 64]);
-    if (fill > 4) slab(fill - 3, fill, '#ffffff');
+    if (fill > 4) slab(fill - 3, fill, pal ? pal.edge : '#ffffff');
     const shown = fill / b.span * RPM_FULL;
     for (let n = 1; n * 500 < RPM_FULL; n++) {
         const rpm = n * 500, x = xOf(rpm);
@@ -140,9 +140,10 @@ function fit(cv, s, size, maxW, opts) {
  * The song: a play mark, the title, the artist and the time left, only as wide as they need, with a line under
  * them that fills as the song plays. song = { title, artist, left: seconds or null, frac: 0..1 or null }.
  */
-function drawSong(cv, w, h, song) {
+function drawSong(cv, w, h, song, pal) {
+    const accent = pal ? pal.accent : ACCENT;
     const base = h - 7, bold = { font: 'bold' };
-    cv.triangle([[4, 3], [15, h / 2 - 1], [4, h - 5]], ACCENT);
+    cv.triangle([[4, 3], [15, h / 2 - 1], [4, h - 5]], accent);
     let left = '';
     if (typeof song.left === 'number' && song.left >= 0) { const s = Math.ceil(song.left); left = '-' + Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60); }
     const leftW = left ? cv.textWidth(left, 12) + 12 : 0;
@@ -152,10 +153,10 @@ function drawSong(cv, w, h, song) {
     x += cv.textWidth(title, 15, bold) + 10;
     const artist = song.artist ? fit(cv, song.artist, 13, Math.min(220, w - x - leftW - 8)) : '';
     if (artist && artist.length > 2) { cv.text(artist, x, base, 13, '#b9bac2'); x += cv.textWidth(artist, 13) + 10; }
-    if (left) { cv.text(left, x, base, 12, AMBER); x += leftW - 2; }
+    if (left) { cv.text(left, x, base, 12, pal ? accent : AMBER); x += leftW - 2; }
     const end = Math.min(w - 4, x);
     cv.fillRect(4, h - 2, end - 4, 2, '#33333a');
-    if (typeof song.frac === 'number') cv.fillRect(4, h - 2, Math.round((end - 4) * Math.max(0, Math.min(1, song.frac))), 2, ACCENT);
+    if (typeof song.frac === 'number') cv.fillRect(4, h - 2, Math.round((end - 4) * Math.max(0, Math.min(1, song.frac))), 2, accent);
 }
 
 /* The song as a card: bottom right of the display's visible window, opposite the car's own speed readout. */
@@ -183,14 +184,15 @@ function pasteCover(cv, img, x0, y0, r) {
  * and a rounded line that fills as the song plays. song = { title, artist, left, frac, cover: { d } or null }.
  * Without a cover there is a plain tile with a play mark.
  */
-function drawCard(cv, w, h, song) {
+function drawCard(cv, w, h, song, pal) {
+    const accent = pal ? pal.accent : ACCENT;
     const bg = 'rgb(' + CARD_BG.join(',') + ')', bold = { font: 'bold' };
-    cv.roundRect(0, 0, w, h, 18, '#16181e');
+    cv.roundRect(0, 0, w, h, 18, pal ? pal.card : '#16181e');
     const cx = 6, cy = (h - COVER) / 2;
     if (song.cover && song.cover.d && song.cover.d.length >= COVER * COVER * 4) pasteCover(cv, song.cover, cx, cy, 10);
     else {
-        cv.roundRect(cx, cy, COVER, COVER, 10, '#2a2d36');
-        cv.triangle([[cx + 20, cy + 15], [cx + 38, cy + 26], [cx + 20, cy + 37]], ACCENT);
+        cv.roundRect(cx, cy, COVER, COVER, 10, pal ? pal.off : '#2a2d36');
+        cv.triangle([[cx + 20, cy + 15], [cx + 38, cy + 26], [cx + 20, cy + 37]], accent);
     }
     const x = cx + COVER + 10, right = w - 12;
     cv.text(fit(cv, song.title, 17, right - x, bold), x, 26, 17, '#ffffff', bold);
@@ -198,10 +200,10 @@ function drawCard(cv, w, h, song) {
     if (typeof song.left === 'number' && song.left >= 0) { const sec = Math.ceil(song.left); left = '-' + Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + (sec % 60); }
     const leftW = left ? cv.textWidth(left, 12) + 8 : 0;
     if (song.artist) cv.text(fit(cv, song.artist, 13, right - x - leftW), x, 44, 13, '#b9bac2');
-    if (left) cv.text(left, right, 44, 12, AMBER, { align: 'right' });
+    if (left) cv.text(left, right, 44, 12, pal ? accent : AMBER, { align: 'right' });
     const len = right - x;
-    cv.roundRect(x, 52, len, 4, 2, '#30333c');
-    if (typeof song.frac === 'number') cv.roundRect(x, 52, Math.max(4, Math.round(len * Math.max(0, Math.min(1, song.frac)))), 4, 2, ACCENT);
+    cv.roundRect(x, 52, len, 4, 2, pal ? pal.off : '#30333c');
+    if (typeof song.frac === 'number') cv.roundRect(x, 52, Math.max(4, Math.round(len * Math.max(0, Math.min(1, song.frac)))), 4, 2, accent);
     return bg;
 }
 
@@ -226,9 +228,9 @@ function gearText(d) {
 }
 
 /** the gear figure on a GEAR.w x GEAR.h canvas: `hot` (near the shift point) turns it the accent colour */
-function drawGear(cv, w, h, t, hot) {
-    cv.roundRect(0, 0, w, h, 18, '#16181e');
-    const colour = hot ? ACCENT : t.big === 'R' ? AMBER : '#ffffff';
+function drawGear(cv, w, h, t, hot, pal) {
+    cv.roundRect(0, 0, w, h, 18, pal ? pal.card : '#16181e');
+    const colour = hot ? ACCENT : t.big === 'R' ? AMBER : pal ? pal.gear : '#ffffff';
     if (t.small) cv.text(t.small, w / 2, 16, 12, '#8d8e96', { font: 'bold', align: 'center' });
     cv.text(t.big, w / 2, t.small ? 56 : 51, t.small ? 42 : 46, colour, { font: 'bold', align: 'center' });
 }

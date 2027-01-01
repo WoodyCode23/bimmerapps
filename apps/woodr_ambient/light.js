@@ -20,6 +20,7 @@ const IFACE = 'de.bmw.infotainment.misc.ComfortFunctionIuK';
 const UNFILLED = 'SIGNAL_UNBEFUELLT';
 const MIN_GAP_MS = 1500;
 const BRI = 'controlBrightnessValueBrightnessOffsetAmbientePanoramicRoofInteriorLighting';
+const SBRI = BRI.replace('control', 'status'), SMENU = 'statusMenuAmbientePanoramicRoofInteriorLighting';
 const MENU = 'controlMenuAmbientePanoramicRoofInteriorLighting';
 
 /* Seen on the car 2026-11-11: 4, 6, 9 and 11 are two-tone (the colour low in the cabin, white above). There is
@@ -56,6 +57,8 @@ class Light {
         this.state = { own: null, slot: null, raw: {}, seen: 0 };
         this.base = null;            /* the car's own state, captured before a temporary effect */
         this.inEffect = false;
+        this.held = null;            /* { n, base }: an effect left on by the last run (themelight.js) */
+        this.resumed = 0;
         this.lastWrite = 0; this.pending = null; this.timer = null; this.writes = 0;
     }
 
@@ -64,6 +67,10 @@ class Light {
             statusAmbientLightInteriorColour: (v) => {
                 this.state.raw = v || {}; this.state.seen++;
                 const n = slotOf(v && v.statusMenuAmbientePanoramicRoofInteriorLighting);
+                if (this.held) {
+                    if (n === this.held.n && !this.inEffect) { this.base = this.held.base; this.inEffect = true; this.resumed = n; this.state.own = this.base.own || null; }
+                    this.held = null;
+                }
                 if (n !== null) { this.state.slot = n; if (!this.inEffect) this.state.own = n; }
             },
         }, this.log, { pollMs: 15000 });
@@ -94,7 +101,10 @@ class Light {
     _restoreReq(base) {
         const r = blank();
         const b = base || { own: this.state.own, raw: this.state.raw };
-        if (b.own) r[MENU] = 'FARBAUSWAHL_' + b.own;
+        /* 13 and up (14 follows the driving mode) are not colours to pick here, but they are put back too */
+        const m = /(\d+)$/.exec(String((b.raw || {})[SMENU])), menu = m ? Number(m[1]) : 0;
+        if (menu > 12 && menu < 20) r[MENU] = 'FARBAUSWAHL_' + menu;
+        else if (b.own) r[MENU] = 'FARBAUSWAHL_' + b.own;
         Object.keys(b.raw || {}).forEach((k) => {
             const ctl = k.replace(/^status/, 'control');
             if (ctl in r && ctl !== MENU && b.raw[k] !== undefined && b.raw[k] !== null) r[ctl] = b.raw[k];
@@ -107,12 +117,15 @@ class Light {
         if (this.inEffect) { this.inEffect = false; this.base = null; }
         const r = blank(); r[MENU] = 'FARBAUSWAHL_' + n;
         this.state.own = n;
+        this.state.raw = Object.assign({}, this.state.raw, { [SMENU]: 'FARBAUSWAHL_' + n });
         this._queue(r, 'preset ' + n + ' (' + (NAMES[n] || n) + ')');
     }
 
     /** a lasting brightness offset (0..254), or back to the menu's (null) */
     brightness(v) {
         const r = blank(); r[BRI] = v === null || v === undefined ? 255 : Math.max(0, Math.min(254, Math.round(v)));
+        if (this.inEffect && this.base && r[BRI] !== 255) this.base.raw[SBRI] = r[BRI];      /* and it stays after the effect */
+        if (this.pending) { this.pending.req[BRI] = r[BRI]; return; }                       /* goes along with what is waiting */
         this._queue(r, 'brightness ' + (v === null ? 'menu' : v));
     }
 
@@ -125,6 +138,16 @@ class Light {
         this._queue(r, why || ('effect ' + n + '/' + bright));
     }
 
+    /** the brightness to go back to after an effect, or null */
+    baseBrightness() { const v = this.base && this.base.raw ? this.base.raw[SBRI] : null; return typeof v === 'number' ? v : null; }
+
+    /** the car's menu was used during an effect: what it says now is yours */
+    adopt() {
+        this.inEffect = false; this.base = null;
+        const n = slotOf(this.state.raw[SMENU]);
+        if (n !== null) this.state.own = n;
+    }
+
     back(why) {
         if (!this.inEffect) return;
         const r = this._restoreReq(this.base);
@@ -133,9 +156,9 @@ class Light {
     }
 
     /** one flash: off, then back (the light allows a change every 1.5 s, so this is a slow blink) */
-    flash() {
+    flash(after) {
         this.temp(null, 0, 'flash off');
-        setTimeout(() => this.back('flash'), MIN_GAP_MS + 50);
+        setTimeout(() => (after ? after() : this.back('flash')), MIN_GAP_MS + 50);
     }
 
     /** leaving: never leave a temporary effect on */

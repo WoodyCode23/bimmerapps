@@ -7,7 +7,8 @@
  * on the cluster's panel (theme.js) and the renderer turns the needles itself: one small message per new value,
  * no pixels uploaded; only a moving background gets one small number about 30 times a second. Switching the setting off takes every layer down.
  *
- * Read-only: it reads the engine speed, the car's speed and the gear, and sends nothing to the car.
+ * Read-only: it reads the engine speed, the car's speed and the gear, and sends nothing to the car. It tells the other
+ * Woody apps which theme is on (match.js); Ambient Studio is the one that sets the cabin light.
  */
 const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
@@ -19,6 +20,8 @@ const { Canvas, withAlpha } = require('./kit/canvas');
 const { Trace } = require('./trace');
 const { Demo } = require('./demo');
 const { Alerts } = require('./alerts');
+const { Match } = require('./match');
+const shared = require('./shared');
 
 let ClusterRender = null;
 try { ClusterRender = require('./kit/cluster_render_client').ClusterRender; } catch (e) { /* reported when the setting is turned on */ }
@@ -38,11 +41,16 @@ async function background(bg) {
     /* BMW's own messages stay readable through every theme */
     const alerts = bgm.alerts = new Alerts({ log: bg.log, cr: () => bgm.theme.cr || null });
     /* one theme at a time: the other's layers come down first */
+    const match = new Match(shared);
+    const tell = () => match.tick(Date.now(), bgm.theme.on === true, Object.keys(themes).find((k) => themes[k] === bgm.theme), bg.settings.get('match') || 'all');
+    const matchTimer = setInterval(tell, 1000);
+    if (matchTimer.unref) matchTimer.unref();
     const apply = () => {
         const want = themes[bg.settings.get('theme')] || themes.space;
         if (want !== bgm.theme) { bgm.theme.show(false); bgm.theme = want; }
         bgm.theme.show(bg.settings.get('show') === true);
         alerts.tick(Date.now());
+        tell();
     };
     let pick = null;                                      /* scrolling past themes loads only the one it stops on */
     const trace = new Trace(bg.dataDir, bg.log);
@@ -52,10 +60,10 @@ async function background(bg) {
     if (demoTimer.unref) demoTimer.unref();
     bg.settings.set('demo', false);                       /* never on by itself after a start */
     car.onSample((d) => { demo.real(d, Date.now()); if (!filming || !demo.parked) bgm.theme.sample(d); trace.sample(d); }, () => {});
-    bg.settings.onChange((k) => { if (k === 'theme') { clearTimeout(pick); pick = setTimeout(apply, SETTLE_MS); } else if (k === 'show') apply(); else if ((k === 'speedUnit' || k === 'open') && bgm.theme.on) { bgm.theme.show(false); apply(); } });
+    bg.settings.onChange((k) => { if (k === 'theme') { clearTimeout(pick); pick = setTimeout(apply, SETTLE_MS); } else if (k === 'show') apply(); else if ((k === 'speedUnit' || k === 'open') && bgm.theme.on) { bgm.theme.show(false); apply(); } else if (k === 'match') tell(); });
     apply();
     alerts.start(bg.signals);
-    process.on('exit', () => bgm.theme.show(false));
+    process.on('exit', () => { bgm.theme.show(false); tell(); });
     return bgm;
 }
 
@@ -78,9 +86,11 @@ mgu.run({
             /* every theme is one press away: the first press on one also puts the cluster on */
             THEMES.forEach((th, i) => tile(cv, t, 48 + (i % 4) * 380, 96 + Math.floor(i / 4) * 122, 364, 108, th[1], on && now === th[0], 'theme-' + th[0], th[2], () => {
                 settings.set('theme', th[0]); if (!on) settings.set('show', true); ctx.log.info('theme: ' + th[0]); return render(); }));
-            tile(cv, t, 48, 344, 744, 60, 'My cluster: ' + (on ? 'ON' : 'off'), on, 'show', null, () => { settings.set('show', !on); return render(); });
+            tile(cv, t, 48, 344, 490, 60, 'My cluster: ' + (on ? 'ON' : 'off'), on, 'show', null, () => { settings.set('show', !on); return render(); });
             const open = settings.get('open') !== false;
-            tile(cv, t, 808, 344, 744, 60, 'Waze in the middle: ' + (open ? 'ON' : 'off'), open, 'open', null, () => { settings.set('open', !open); return render(); });
+            tile(cv, t, 555, 344, 490, 60, 'Waze in the middle: ' + (open ? 'ON' : 'off'), open, 'open', null, () => { settings.set('open', !open); return render(); });
+            const m = settings.get('match') || 'all', order = ['all', 'hud', 'off'];
+            tile(cv, t, 1062, 344, 490, 60, 'Match: ' + { all: 'HUD and lights', hud: 'HUD only', off: 'off' }[m], m !== 'off', 'match', null, () => { settings.set('match', order[(order.indexOf(m) + 1) % 3]); return render(); });
             cv.text(on ? bgm.alerts.says() : 'Your cluster is off: the car shows its own.', 48, 444, 20, t.dim);
             cv.text('Also in the HUD menu on the steering wheel: Cluster theme.', 48, 478, 20, t.dim);
             G.frame(cv, t, ['Cluster'], 0, []);
